@@ -17,7 +17,7 @@ export async function SiteHeader() {
         </nav>
         <div className="flex items-center gap-2">
           {user ? (
-            <Link href={homeFor(user.role)} className="btn btn-primary btn-sm">لوحتي</Link>
+            <Link href={homeFor(user.role, user.staff_role)} className="btn btn-primary btn-sm">لوحتي</Link>
           ) : (
             <>
               <Link href="/login" className="btn btn-ghost btn-sm">دخول</Link>

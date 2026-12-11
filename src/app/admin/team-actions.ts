@@ -64,7 +64,7 @@ export async function updateStaffAction(_: ActionState, fd: FormData): Promise<A
   const role = z.enum(STAFF_ROLE_KEYS as [string, ...string[]]).safeParse(fd.get("staff_role"));
   if (!id.success || !role.success) return fail("بيانات غير صحيحة.");
   const perms = permsFrom(fd);
-  const row = await one(`UPDATE users SET staff_role = $2, permissions = $3 WHERE id = $1 AND role = 'staff' RETURNING id`, [id.data, role.data, perms]);
+  const row = await one(`UPDATE users SET staff_role = $2, permissions = $3 WHERE id = $1 AND role = 'staff' AND staff_role NOT IN ('center_manager','center_teacher','safety_officer','center_accountant','reception','worker') RETURNING id`, [id.data, role.data, perms]);
   if (!row) return fail("الحساب غير موجود.");
   await audit("staff.update", "user", id.data, owner.id, { staff_role: role.data, permissions: perms });
   revalidatePath("/admin/staff");
@@ -76,7 +76,7 @@ export async function setStaffStatusAction(fd: FormData) {
   const id = uuid.parse(fd.get("id"));
   const op = z.enum(["suspend", "reactivate"]).parse(fd.get("op"));
   await tx(async (c) => {
-    await c.query(`UPDATE users SET status = $2 WHERE id = $1 AND role = 'staff'`, [id, op === "suspend" ? "suspended" : "active"]);
+    await c.query(`UPDATE users SET status = $2 WHERE id = $1 AND role = 'staff' AND staff_role NOT IN ('center_manager','center_teacher','safety_officer','center_accountant','reception','worker')`, [id, op === "suspend" ? "suspended" : "active"]);
     if (op === "suspend") await c.query(`UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [id]);
     await audit(`staff.${op}`, "user", id, owner.id, {}, c);
   });
@@ -149,6 +149,11 @@ export async function updateTicketAction(_: ActionState, fd: FormData): Promise<
   const assignTo = assign === "me" ? actor.id : assign && uuid.safeParse(assign).success ? String(assign) : undefined;
   if (assign && assign !== "me" && actor.role !== "admin" && actor.staff_role !== "manager")
     return fail("الإسناد لشخص آخر للمدير أو المالك.");
+  if (assignTo && assignTo !== actor.id) {
+    const ok = await one(`SELECT 1 FROM users WHERE id = $1 AND role IN ('admin','staff') AND status = 'active'
+                            AND (staff_role IS NULL OR staff_role NOT IN ('center_manager','center_teacher','safety_officer','center_accountant','reception','worker'))`, [assignTo]);
+    if (!ok) return fail("لا يمكن الإسناد إلى هذا الحساب.");
+  }
   try {
     await updateTicket(actor, id.data, { status: status.success ? (status.data as never) : undefined, comment: String(fd.get("comment") ?? ""), assignTo });
   } catch (e) { return fail((e as Error).message); }
@@ -211,5 +216,6 @@ export async function decideApprovalAction(_: ActionState, fd: FormData): Promis
 export async function teamForAssignment() {
   await requirePerm("tickets.handle");
   return q<{ id: string; full_name: string; role: string; staff_role: string | null }>(
-    `SELECT id, full_name, role, staff_role FROM users WHERE role IN ('admin','staff') AND status = 'active' AND archived_at IS NULL ORDER BY role, full_name`);
+    `SELECT id, full_name, role, staff_role FROM users WHERE role IN ('admin','staff') AND status = 'active' AND archived_at IS NULL
+       AND (staff_role IS NULL OR staff_role NOT IN ('center_manager','center_teacher','safety_officer','center_accountant','reception','worker')) ORDER BY role, full_name`);
 }

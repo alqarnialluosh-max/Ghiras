@@ -1,5 +1,5 @@
 import "server-only";
-import { can, type Permission, type StaffRole } from "./permissions";
+import { can, canCenter, isCenterRole, type CenterPermission, type Permission, type StaffRole } from "./permissions";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -94,7 +94,8 @@ export async function revokeAllSessions(userId: string) {
   await q(`UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, [userId]);
 }
 
-export function homeFor(role: Role) {
+export function homeFor(role: Role, staffRole?: string | null) {
+  if (role === "staff" && isCenterRole(staffRole)) return "/center";
   return role === "admin" || role === "staff" ? "/admin" : role === "teacher" ? "/teacher" : "/parent";
 }
 
@@ -102,7 +103,7 @@ export function homeFor(role: Role) {
 export async function requireRole(...roles: Role[]): Promise<SessionUser> {
   const user = await getSessionUser();
   if (!user) redirect("/login");
-  if (!roles.includes(user.role)) redirect(homeFor(user.role));
+  if (!roles.includes(user.role)) redirect(homeFor(user.role, user.staff_role));
   return user;
 }
 
@@ -115,6 +116,24 @@ export async function needsEmailVerification(user: SessionUser) {
 /** Administration guard: the owner, or a staff member holding at least one of these permissions. */
 export async function requirePerm(...any: Permission[]): Promise<SessionUser> {
   const user = await requireRole("admin", "staff");
+  if (isCenterRole(user.staff_role)) redirect("/center"); // centre staff never reach the online administration
   if (any.length && !can(user, ...any)) redirect("/admin?denied=1");
+  return user;
+}
+
+/**
+ * Centre guard: the owner, or an active centre employee holding at least one of these permissions.
+ * With no permission listed it only checks that the person works at the centre (own attendance, own requests).
+ */
+export async function requireCenterPerm(...any: CenterPermission[]): Promise<SessionUser> {
+  const user = await requireRole("admin", "staff");
+  if (user.role !== "admin" && !isCenterRole(user.staff_role)) redirect("/admin");
+  if (user.role !== "admin") {
+    const active = await one(`SELECT 1 FROM center_staff cs JOIN centers c ON c.id = cs.center_id
+                               WHERE cs.user_id = $1 AND cs.ended_on IS NULL AND c.archived_at IS NULL`, [user.id]);
+    // Ended employment or archived centre: this session is finished (a DB write is allowed here; cookies are not).
+    if (!active) { await q(`UPDATE auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [user.session_id]); redirect("/login"); }
+  }
+  if (any.length && !canCenter(user, ...any)) redirect("/center?denied=1");
   return user;
 }

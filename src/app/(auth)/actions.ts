@@ -31,8 +31,8 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
     return fail("محاولات كثيرة. انتظر ربع ساعة ثم حاول مرة أخرى.", undefined, values);
   }
 
-  const user = await one<{ id: string; role: Role; password_hash: string; failed_logins: number; locked_until: Date | null; status: string }>(
-    `SELECT id, role, password_hash, failed_logins, locked_until, status FROM users WHERE email = $1 AND archived_at IS NULL`,
+  const user = await one<{ id: string; role: Role; password_hash: string; failed_logins: number; locked_until: Date | null; status: string; staff_role: string | null }>(
+    `SELECT id, role, password_hash, failed_logins, locked_until, status, staff_role FROM users WHERE email = $1 AND archived_at IS NULL`,
     [email],
   );
   if (!user) {
@@ -57,7 +57,7 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
 
   await createSession(user.id);
   await audit("auth.login", "user", user.id, user.id);
-  redirect(safeNext(fd.get("next")) ?? homeFor(user.role));
+  redirect(safeNext(fd.get("next")) ?? homeFor(user.role, user.staff_role));
 }
 
 export async function registerParentAction(_: ActionState, fd: FormData): Promise<ActionState> {

@@ -8,7 +8,7 @@ export const metadata = { title: "انضمي لفريق معلمات غِراس"
 
 export default async function TeacherJoinPage() {
   const user = await getSessionUser();
-  if (user) redirect(homeFor(user.role));
+  if (user) redirect(homeFor(user.role, user.staff_role));
   return (
     <>
       <h1 className="text-3xl">انضمي لفريق معلمات غِراس</h1>

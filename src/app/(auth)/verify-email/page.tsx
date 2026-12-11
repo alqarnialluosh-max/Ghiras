@@ -17,7 +17,7 @@ export default async function VerifyEmailPage({ searchParams }: { searchParams: 
     return t.user_id;
   });
   const user = await getSessionUser();
-  const home = user ? homeFor(user.role) : "/login";
+  const home = user ? homeFor(user.role, user.staff_role) : "/login";
   return userId ? (
     <>
       <h1 className="text-3xl">تم تأكيد بريدك</h1>

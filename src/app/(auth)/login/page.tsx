@@ -8,7 +8,7 @@ export const metadata = { title: "تسجيل الدخول" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; reset?: string }> }) {
   const user = await getSessionUser();
-  if (user) redirect(homeFor(user.role));
+  if (user) redirect(homeFor(user.role, user.staff_role));
   const sp = await searchParams;
   const next = safeNext(sp.next) ?? undefined;
   return (

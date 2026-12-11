@@ -8,7 +8,7 @@ export const metadata = { title: "حساب ولي أمر جديد" };
 
 export default async function RegisterPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
   const user = await getSessionUser();
-  if (user) redirect(homeFor(user.role));
+  if (user) redirect(homeFor(user.role, user.staff_role));
   const next = safeNext((await searchParams).next) ?? undefined;
   return (
     <>

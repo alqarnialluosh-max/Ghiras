@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED = ["/parent", "/teacher", "/admin"];
+const PROTECTED = ["/parent", "/teacher", "/admin", "/center"];
 
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
@@ -47,7 +47,9 @@ export function middleware(req: NextRequest) {
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("X-Frame-Options", "DENY");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  // Location and camera for our own pages only (centre check-in and QR scanning). Set site-wide because Next's
+  // client-side navigation keeps the policy of the first page loaded (e.g. /login → /center). No third-party frames.
+  res.headers.set("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self), payment=()");
   res.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   if (isProd) res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   if (PROTECTED.some((p) => pathname.startsWith(p))) res.headers.set("Cache-Control", "private, no-store");

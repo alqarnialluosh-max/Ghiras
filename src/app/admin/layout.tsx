@@ -1,6 +1,7 @@
 import { DashShell } from "@/components/DashShell";
+import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth";
-import { can, type Permission } from "@/lib/permissions";
+import { can, isCenterRole, type Permission } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +28,12 @@ const NAV: { href: string; label: string; perm?: Permission; ownerOnly?: boolean
   { href: "/admin/teams", label: "الاجتماعات", perm: "settings.manage" },
   { href: "/admin/emails", label: "البريد", perm: "settings.manage" },
   { href: "/admin/audit", label: "السجل", perm: "audit.view" },
+  { href: "/center", label: "مركز غراس (الحضوري)", ownerOnly: true },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await requireRole("admin", "staff");
+  if (isCenterRole(user.staff_role)) redirect("/center");
   const nav = NAV.filter((n) => (n.ownerOnly ? user.role === "admin" : !n.perm || can(user, n.perm)))
     .map(({ href, label }) => ({ href, label }));
   return <DashShell user={user} nav={nav}>{children}</DashShell>;

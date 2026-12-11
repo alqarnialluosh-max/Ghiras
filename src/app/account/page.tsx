@@ -12,7 +12,7 @@ export default async function AccountPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login?next=/account");
   return (
-    <DashShell user={user} nav={[{ href: homeFor(user.role), label: "العودة إلى لوحتي" }, { href: "/account", label: "حسابي" }]}>
+    <DashShell user={user} nav={[{ href: homeFor(user.role, user.staff_role), label: "العودة إلى لوحتي" }, { href: "/account", label: "حسابي" }]}>
       <PageTitle title="حسابي" sub={<span dir="ltr">{user.email}</span>} />
       <section className="panel max-w-lg p-6">
         <h2 className="mb-4 text-xl">تغيير كلمة المرور</h2>

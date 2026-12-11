@@ -84,6 +84,7 @@ export const studentSchema = z.object({
 
 export function safeNext(next: unknown): string | null {
   if (typeof next !== "string") return null;
-  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
+  // eslint-disable-next-line no-control-regex
+  if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\") || /[\u0000-\u001f\u007f]/.test(next)) return null;
   return next.slice(0, 300);
 }

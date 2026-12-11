@@ -14,7 +14,8 @@ export default async function StaffPage() {
     status: string; created_at: Date; last_login_at: Date | null; open_tickets: string }>(`
     SELECT u.id, u.full_name, u.email, u.role, u.staff_role, u.permissions, u.status, u.created_at, u.last_login_at,
            (SELECT count(*) FROM tickets t WHERE t.assigned_to = u.id AND t.status IN ('open','in_progress','waiting')) open_tickets
-      FROM users u WHERE u.role IN ('admin','staff') AND u.archived_at IS NULL ORDER BY u.role, u.created_at`);
+      FROM users u WHERE u.role IN ('admin','staff') AND u.archived_at IS NULL
+        AND (u.staff_role IS NULL OR u.staff_role NOT IN ('center_manager','center_teacher','safety_officer','center_accountant','reception','worker')) ORDER BY u.role, u.created_at`);
 
   return (
     <>
