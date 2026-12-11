@@ -125,8 +125,9 @@ export function Punch({ zone, mode: initialMode, lastOut, initialCode }: { zone:
       </div>
       <button type="button" disabled={!inside || pending} className="btn btn-primary w-full py-4 text-lg disabled:opacity-50"
         onClick={() => { setReply(null); if (haveCode) send(code.current!.value); else setScanning(true); }}>
-        {pending ? "جارٍ التسجيل…" : haveCode ? label : `${label} (امسحي رمز الشاشة)`}
+        {pending ? "جارٍ التسجيل…" : label}
       </button>
+      {!haveCode && !pending && <p className="text-center text-sm text-muted">يفتح الكاميرا لتمسحي رمز «شاشة التحضير» في الاستقبال.</p>}
       {scanning && (
         <div className="space-y-2">
           <video ref={video} playsInline muted className="w-full rounded-xl bg-black" aria-label="الكاميرا" />

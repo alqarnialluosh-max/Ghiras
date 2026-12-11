@@ -33,8 +33,8 @@ export function countLabel(n: number, one: string, two: string, few: string, man
   const a = Math.abs(n);
   return a === 1 ? one : a === 2 ? two : a >= 3 && a <= 10 ? `${n} ${few}` : `${n} ${many}`;
 }
-export const minutesAr = (n: number) => countLabel(n, "دقيقة", "دقيقتان", "دقائق", "دقيقة");
-export const daysAr = (n: number) => countLabel(n, "يوم", "يومان", "أيام", "يوماً");
+export const minutesAr = (n: number) => countLabel(n, "دقيقة واحدة", "دقيقتان", "دقائق", "دقيقة");
+export const daysAr = (n: number) => countLabel(n, "يوم واحد", "يومان", "أيام", "يوماً");
 
 // =================================================================== approved devices
 
