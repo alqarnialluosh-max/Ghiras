@@ -12,7 +12,7 @@ export function DashShell({ user, nav, children }: {
 }) {
   return (
     <div className="min-h-dvh bg-wash/60">
-      <header className="sticky top-0 z-30 border-b border-line bg-white">
+      <header className="sticky top-0 z-30 border-b border-line bg-white print:hidden">
         <div className="wrap flex h-16 items-center justify-between gap-4">
           <div className="flex items-center gap-8">
             <Logo href="/" />
@@ -34,7 +34,7 @@ export function DashShell({ user, nav, children }: {
         </div>
       </header>
       <main id="main" className="wrap py-8 md:py-10 [&_h2]:font-sans [&_h2]:font-semibold">{children}</main>
-      <footer className="wrap pb-8 text-center text-sm text-muted">
+      <footer className="wrap pb-8 text-center text-sm text-muted print:hidden">
         <Link href="/privacy" className="hover:underline">سياسة الخصوصية</Link>
       </footer>
     </div>

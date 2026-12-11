@@ -10,7 +10,7 @@ function Select({ name, label, options, value, state }: { name: string; label: s
   return (
     <div className="field">
       <label htmlFor={`s-${name}`}>{label}</label>
-      <select id={`s-${name}`} name={name} className="input" defaultValue={state.values?.[name] ?? value}>
+      <select key={state.values?.[name] ?? value} id={`s-${name}`} name={name} className="input" defaultValue={state.values?.[name] ?? value}>
         {options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
       </select>
       <FieldErrorText state={state} name={name} />

@@ -4,7 +4,8 @@ import { hmac } from "./crypto";
 
 export async function clientIp(): Promise<string> {
   const h = await headers();
-  return (h.get("x-forwarded-for")?.split(",")[0] ?? h.get("x-real-ip") ?? "0.0.0.0").trim();
+  // Railway's edge overwrites X-Real-IP with the client's address on every request; prefer it over X-Forwarded-For.
+  return (h.get("x-real-ip") ?? h.get("x-forwarded-for")?.split(",")[0] ?? "0.0.0.0").trim();
 }
 
 /** We never store raw IPs — only a keyed hash, enough for abuse detection. */

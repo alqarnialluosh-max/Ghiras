@@ -7,7 +7,11 @@ import { one, q, tx } from "./db";
 import { enqueue } from "./email";
 import { CENTER_ROLES, centerPermissionsOf, isCenterRole, type CenterRole } from "./permissions";
 
-export class CenterError extends Error {}
+/** A refusal the person can act on. `code` lets redirect-based forms show the right message. */
+export class CenterError extends Error {
+  constructor(message: string, readonly code: string = "error") { super(message); }
+}
+export const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 export type Center = {
   id: string; name: string; city: string; address: string | null; phone: string | null;
@@ -38,7 +42,7 @@ export async function myEmployment(userId: string) {
  */
 export async function currentCenter(user: SessionUser, requested?: string | null): Promise<Center | null> {
   if (user.role === "admin") {
-    if (requested && /^[0-9a-f-]{36}$/i.test(requested)) {
+    if (requested && isUuid(requested)) {
       const c = await one<Center>(`SELECT ${CENTER_COLS} FROM centers WHERE id = $1 AND archived_at IS NULL`, [requested]);
       if (c) return c;
     }
@@ -298,9 +302,13 @@ export async function saveClass(actor: SessionUser, centerId: string, id: string
 
 /** Idempotent: archiving an already-archived class of this centre is a no-op. */
 export async function archiveClass(actor: SessionUser, centerId: string, id: string) {
-  const exists = await one<{ archived: boolean }>(`SELECT archived_at IS NOT NULL AS archived FROM center_classes WHERE id = $1 AND center_id = $2`, [id, centerId]);
+  const exists = await one<{ archived: boolean; kids: number }>(
+    `SELECT archived_at IS NOT NULL AS archived,
+            (SELECT count(*)::int FROM center_children WHERE class_id = $1 AND left_on IS NULL) AS kids
+       FROM center_classes WHERE id = $1 AND center_id = $2`, [id, centerId]);
   if (!exists) throw new CenterError("الفصل غير موجود.");
   if (exists.archived) return;
+  if (exists.kids > 0) throw new CenterError(`في الفصل ${exists.kids} أطفال. انقلهم إلى فصل آخر أولاً.`, "has_children");
   const r = await one(`UPDATE center_classes SET archived_at = now() WHERE id = $1 AND center_id = $2 AND archived_at IS NULL RETURNING id`, [id, centerId]);
   if (r) await audit("center.class.archive", "center_class", id, actor.id, {}, undefined);
 }

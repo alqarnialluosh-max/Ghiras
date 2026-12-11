@@ -18,6 +18,7 @@ export default async function ClassesPage({ searchParams }: { searchParams: Prom
       <h1 className="text-3xl">الفصول</h1>
       <p className="mb-8 mt-1 text-muted">كل فصل له فترة ومعلمة. المعلمة ترى أطفال فصلها فقط.</p>
       {done === "archived" && <p role="status" className="alert alert-ok mb-6">أُرشف الفصل. بياناته محفوظة.</p>}
+      {done === "archive_has_children" && <p role="alert" className="alert alert-error mb-6">لا يُؤرشف فصل فيه أطفال. انقلهم إلى فصل آخر من ملف كل طفل أولاً.</p>}
       {done === "archive_error" && <p role="alert" className="alert alert-error mb-6">تعذّرت أرشفة الفصل. حدّث الصفحة وحاول مرة أخرى.</p>}
       <Disclosure summary="إضافة فصل" initialOpen={classes.length === 0}>
         <ClassForm centerId={center.id} teachers={teachers} />

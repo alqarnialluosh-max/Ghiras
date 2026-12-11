@@ -44,3 +44,6 @@ next-env.d.ts
 tests/redteam/*.txt
 tests/redteam/state*.json
 tests/redteam/__pycache__/
+tests/redteam2/*.txt
+tests/redteam2/state*.json
+tests/redteam2/__pycache__/

@@ -15,6 +15,7 @@ import { addDaysKey, riyadhDateKey } from "@/lib/time";
 import { sendTokenEmail } from "@/lib/email";
 import { ALL_CENTER_PERMISSIONS, CENTER_ROLE_KEYS, type CenterPermission } from "@/lib/permissions";
 import { fail, fieldErrorsOf, keepValues, type ActionState } from "@/lib/validation";
+import { asciiDigits, clean, cleanText, decimal, integer, realDate } from "@/lib/center-validation";
 
 const uuid = z.string().uuid();
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "وقت غير صحيح");
@@ -26,24 +27,7 @@ const optCoord = (min: number, max: number) => z.string().optional().transform((
   .refine((v) => v === null || (v >= min && v <= max), "إحداثية غير صحيحة");
 const tempPassword = () => `Gh${randomToken(9)}7`;
 
-/** Arabic-Indic digits → ASCII. */
-const asciiDigits = (v: string) => v.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c)));
-/** Names and titles: no invisible or direction-override characters, single spaces — so look-alike duplicates can't exist. */
-const clean = (v: string) => v.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u00AD]/g, "").replace(/[\s\u00A0]+/g, " ").trim();
-const cleanText = (min: number, max: number, msg: string) => z.string().transform(clean).pipe(z.string().min(min, msg).max(max, "النص طويل جداً"));
-/** Plain decimal only (no hex, exponents or blanks), Arabic digits allowed. */
-const decimal = (msg: string) => z.union([z.string(), z.number()]).transform((v) => asciiDigits(String(v)).trim())
-  .refine((v) => /^-?\d+(\.\d+)?$/.test(v), msg).transform(Number);
-const integer = (msg: string) => z.union([z.string(), z.number()]).transform((v) => asciiDigits(String(v)).trim())
-  .refine((v) => /^\d+$/.test(v), msg).transform(Number);
-
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-
-/** A real calendar date (rejects 2026-02-30) inside sane bounds; "today" is Riyadh's. */
-const realDate = (msg: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, msg).refine((v) => {
-  const d = new Date(`${v}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v && v >= "2000-01-01";
-}, msg);
 const money = (msg: string) => decimal(msg);
 
 // ------------------------------------------------------------------ centre settings
@@ -257,7 +241,7 @@ export async function archiveClassAction(fd: FormData) {
     await archiveClass(actor, c.data, id.data);
   } catch (e) {
     if (!(e instanceof CenterError)) throw e;
-    done = "archive_error";
+    done = e.code === "has_children" ? "archive_has_children" : "archive_error";
   }
   revalidatePath("/center/classes");
   redirect(`/center/classes?done=${done}`);

@@ -16,13 +16,13 @@ export function ClassForm({ centerId, teachers, k }: { centerId: string; teacher
         <Field name="name" label="اسم الفصل" required state={state} defaultValue={k?.name} />
         <div className="field">
           <label htmlFor={`p-${k?.id ?? "new"}`}>الفترة</label>
-          <select id={`p-${k?.id ?? "new"}`} name="period" className="input" defaultValue={val("period", k?.period ?? "morning")}>
+          <select key={val("period", k?.period ?? "morning")} id={`p-${k?.id ?? "new"}`} name="period" className="input" defaultValue={val("period", k?.period ?? "morning")}>
             <option value="morning">صباحي</option><option value="evening">مسائي</option>
           </select>
         </div>
         <div className="field">
           <label htmlFor={`t-${k?.id ?? "new"}`}>المعلمة</label>
-          <select id={`t-${k?.id ?? "new"}`} name="teacher_id" className="input" defaultValue={val("teacher_id", k?.teacher_id ?? "")}>
+          <select key={val("teacher_id", k?.teacher_id ?? "")} id={`t-${k?.id ?? "new"}`} name="teacher_id" className="input" defaultValue={val("teacher_id", k?.teacher_id ?? "")}>
             <option value="">لم تُحدد</option>
             {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
