@@ -6,8 +6,7 @@ import { requireCenterPerm, type SessionUser } from "@/lib/auth";
 import { assertCenterAccess, CenterError } from "@/lib/center";
 import {
   addChild, addContact, getChild, issueBracelet, makePrimary, removeContact, revokeBracelet, saveHealth, updateChild, withdrawChild,
-  withdrawConsent,
-} from "@/lib/center-children";
+  withdrawConsent, updateContact } from "@/lib/center-children";
 import { asciiDigits, chars, cleanLines, cleanText, optLines, realDate } from "@/lib/center-validation";
 import { normalizeSaudiPhoneClientSafe } from "@/lib/phone";
 import { addDaysKey, riyadhDateKey } from "@/lib/time";
@@ -22,7 +21,8 @@ const childFields = {
   // the centre serves children up to 14 years old
   birth_date: realDate("اختر تاريخ ميلاد صحيحاً").refine((v) => v >= addDaysKey(today(), -15 * 366) && v <= today(), "تاريخ الميلاد غير منطقي"),
   gender: z.enum(["m", "f"], { message: "اختر الجنس" }),
-  class_id: optUuid,
+  morning_class: optUuid,
+  evening_class: optUuid,
   national_id: z.string().optional().transform((v) => (v ? asciiDigits(v).trim() : "") || null)
     .refine((v) => v === null || /^[12]\d{9}$/.test(v), "رقم الهوية 10 أرقام يبدأ بـ1 أو 2"),
   notes: optLines(1000),
@@ -34,6 +34,11 @@ const contactFields = {
   g_email: z.string().trim().toLowerCase().max(200).optional().transform((v) => v || null)
     .refine((v) => v === null || z.string().email().safeParse(v).success, "بريد غير صحيح"),
 };
+/** The two period selects → the child's class (first) and, for children in both periods, the second class. */
+const classesOf = (d: { morning_class: string | null; evening_class: string | null }) => ({
+  class_id: d.morning_class ?? d.evening_class,
+  class2_id: d.morning_class && d.evening_class ? d.evening_class : null,
+});
 const contactOf = (d: z.infer<z.ZodObject<typeof contactFields>>, fd: FormData) => ({
   full_name: d.g_full_name, relation: d.g_relation, phone: d.g_phone, email: d.g_email,
   is_guardian: fd.get("g_is_guardian") === "on", can_pickup: fd.get("g_can_pickup") === "on",
@@ -73,7 +78,7 @@ export async function addChildAction(_: ActionState, fd: FormData): Promise<Acti
   let id: string;
   try {
     const centerId = await centerOf(actor, fd);
-    id = await addChild(actor, centerId, d, { ...contactOf(d, fd), is_guardian: true, can_pickup: true });
+    id = await addChild(actor, centerId, { ...d, ...classesOf(d) }, { ...contactOf(d, fd), is_guardian: true, can_pickup: true });
   } catch (e) { return handle(e, values); }
   revalidatePath("/center/children");
   redirect(`/center/children/${id}?done=created`);
@@ -87,7 +92,7 @@ export async function updateChildAction(_: ActionState, fd: FormData): Promise<A
   try {
     const centerId = await centerOf(actor, fd);
     const ch = await childOf(actor, centerId, fd);
-    await updateChild(actor, centerId, ch.id, parsed.data);
+    await updateChild(actor, centerId, ch.id, { ...parsed.data, ...classesOf(parsed.data) });
     revalidatePath(`/center/children/${ch.id}`);
   } catch (e) { return handle(e, values); }
   return { ok: "حُفظت بيانات الطفل." };
@@ -127,6 +132,22 @@ export async function addContactAction(_: ActionState, fd: FormData): Promise<Ac
     revalidatePath(`/center/children/${ch.id}`);
   } catch (e) { return handle(e, values); }
   return { ok: `أُضيف ${parsed.data.g_full_name}.` };
+}
+
+export async function updateContactAction(_: ActionState, fd: FormData): Promise<ActionState> {
+  const actor = await requireCenterPerm("center.children.manage");
+  const values = keepValues(fd);
+  const parsed = z.object(contactFields).safeParse(Object.fromEntries(fd));
+  if (!parsed.success) return fail("راجع الحقول المظللة.", fieldErrorsOf(parsed.error), values);
+  const contact = uuid.safeParse(fd.get("contact_id"));
+  try {
+    if (!contact.success) throw new CenterError("الشخص غير موجود.");
+    const centerId = await centerOf(actor, fd);
+    const ch = await childOf(actor, centerId, fd);
+    await updateContact(actor, centerId, ch.id, contact.data, contactOf(parsed.data, fd));
+    revalidatePath(`/center/children/${ch.id}`);
+  } catch (e) { return handle(e, values); }
+  return { ok: `حُفظت بيانات ${parsed.data.g_full_name}.` };
 }
 
 export async function contactOpAction(fd: FormData) {

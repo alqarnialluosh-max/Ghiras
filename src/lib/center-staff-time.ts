@@ -4,8 +4,8 @@ import type { PoolClient } from "pg";
 import { audit } from "./audit";
 import type { SessionUser } from "./auth";
 import { CenterError, currentCenter, isUuid, myEmployment, type Center } from "./center";
-import { periodAt, periodBounds, type Period } from "./center-attendance";
-import { decrypt, encrypt, randomToken, sha256 } from "./crypto";
+import { isWorkday, periodAt, periodBounds, type Period } from "./center-attendance";
+import { decrypt, encrypt, hmac, randomToken, safeEqual, sha256 } from "./crypto";
 import { one, q, tx } from "./db";
 import { enqueue, enqueueAdmin } from "./email";
 import { absUrl } from "./email-templates";
@@ -16,14 +16,25 @@ import { addDaysKey, riyadhDateKey, riyadhParts, riyadhToUtc, weekdayOfKey } fro
 
 /** Who may act on this employee's record: the owner, or someone whose permissions cover hers — never on her own. */
 type Target = { user_id: string; staff_role: string; permissions: string[] | null };
+export function oversees(actor: SessionUser, t: Target) {
+  try { assertOversees(actor, t, "x"); return true; } catch { return false; }
+}
 function assertOversees(actor: SessionUser, t: Target, what: string) {
   if (actor.role === "admin") return;
-  if (actor.id === t.user_id) throw new CenterError(`لا يمكنك ${what} لنفسك. يتولاها غيرك.`, "self");
+  if (actor.id === t.user_id) throw new CenterError(`لا يمكنك ${what} لنفسك؛ يتولى ذلك غيرك.`, "self");
   if (t.staff_role === "center_manager") throw new CenterError(`${what} للمديرة يتولاها المالك.`, "owner_only");
   const theirs = isCenterRole(t.staff_role) ? centerPermissionsOf({ role: "staff", staff_role: t.staff_role, permissions: t.permissions }) : [];
   const mine = centerPermissionsOf(actor) as string[];
   if (!theirs.every((p) => mine.includes(p))) throw new CenterError(`صلاحيات هذه الموظفة أوسع من صلاحياتك؛ ${what} للمالك.`, "owner_only");
 }
+
+/** Arabic counting: 1 دقيقة · 2 دقيقتان · 3–10 دقائق · 11+ دقيقة (same for days). */
+export function countLabel(n: number, one: string, two: string, few: string, many: string) {
+  const a = Math.abs(n);
+  return a === 1 ? one : a === 2 ? two : a >= 3 && a <= 10 ? `${n} ${few}` : `${n} ${many}`;
+}
+export const minutesAr = (n: number) => countLabel(n, "دقيقة", "دقيقتان", "دقائق", "دقيقة");
+export const daysAr = (n: number) => countLabel(n, "يوم", "يومان", "أيام", "يوماً");
 
 // =================================================================== approved devices
 
@@ -66,7 +77,8 @@ export async function deviceGate(userId: string, fullName: string): Promise<{ ok
     if (d?.status === "rejected") return { ok: false as const, message: "رُفض طلب اعتماد هذا الجهاز. ادخلي من جهازك المعتمد أو تواصلي مع الإدارة." };
     if (d?.status === "revoked") return { ok: false as const, message: "أُوقف هذا الجهاز لحسابك. ادخلي من جهازك المعتمد أو تواصلي مع الإدارة." };
     const counts = await c.query<{ approved: number; pending: number }>(
-      `SELECT count(*) FILTER (WHERE status = 'approved')::int AS approved, count(*) FILTER (WHERE status = 'pending')::int AS pending
+      `SELECT count(*) FILTER (WHERE status = 'approved')::int AS approved,
+              count(*) FILTER (WHERE status = 'pending' OR (status = 'rejected' AND decided_at > now() - interval '1 day'))::int AS pending
          FROM center_staff_devices WHERE user_id = $1`, [userId]);
     const { approved, pending } = counts.rows[0];
     // the first two devices ever used are taken as the main phone and laptop
@@ -88,7 +100,7 @@ export async function deviceGate(userId: string, fullName: string): Promise<{ ok
 }
 
 export type DeviceRow = { id: string; number: string; user_id: string; full_name: string; label: string; status: string; auto_approved: boolean;
-  requested_at: Date; decided_at: Date | null; decided_by_name: string | null; last_seen_at: Date | null };
+  requested_at: Date; decided_at: Date | null; decided_by_name: string | null; last_seen_at: Date | null; staff_role: string; permissions: string[] | null };
 
 export async function listDevices(centerId: string, opts: { userId?: string; pending?: boolean } = {}) {
   const params: unknown[] = [centerId];
@@ -97,7 +109,7 @@ export async function listDevices(centerId: string, opts: { userId?: string; pen
   if (opts.pending) where += ` AND d.status = 'pending'`;
   return q<DeviceRow>(
     `SELECT d.id, d.number::text, d.user_id, u.full_name, d.label, d.status, d.auto_approved, d.requested_at, d.decided_at,
-            du.full_name AS decided_by_name, d.last_seen_at
+            du.full_name AS decided_by_name, d.last_seen_at, u.staff_role, u.permissions
        FROM center_staff_devices d JOIN users u ON u.id = d.user_id
        JOIN center_staff cs ON cs.user_id = d.user_id AND cs.center_id = $1 AND cs.ended_on IS NULL
        LEFT JOIN users du ON du.id = d.decided_by
@@ -125,7 +137,7 @@ export async function decideDevice(actor: SessionUser, centerId: string, deviceI
     if (op !== "revoke") {
       await enqueue(c, { to: d.email, template: "center_request_decision", dedupeKey: `center_device_decision:${deviceId}:${status}`, params: {
         name: d.full_name.split(" ")[0], kind: `اعتماد الجهاز (${d.label})`, decision: op === "approve" ? "اعتُمد" : "رُفض",
-        note: note ?? "", link: absUrl("/login") } });
+        note_enc: encrypt(note ?? "")!, link: absUrl("/login") } });
     }
   });
 }
@@ -137,11 +149,35 @@ export async function sessionDeviceOk(user: SessionUser) {
   return !!r;
 }
 
+// =================================================================== the reception's rotating code (proof of presence)
+
+/**
+ * A screen at the reception shows a QR code that changes every 30 seconds. Checking in or out needs it (with the zone),
+ * so a faked phone location alone is not enough: she must stand in front of that screen. A code is accepted for one minute.
+ */
+const KIOSK_SLOT_MS = 30_000;
+const kioskAt = (centerId: string, slot: number) => Buffer.from(hmac(`kiosk:${centerId}:${slot}`), "hex").toString("base64url").slice(0, 16);
+export function kioskCode(centerId: string, at = Date.now()) {
+  const slot = Math.floor(at / KIOSK_SLOT_MS);
+  return { code: kioskAt(centerId, slot), expiresIn: (slot + 1) * KIOSK_SLOT_MS - at };
+}
+export function kioskCodeOk(centerId: string, code: string | null | undefined) {
+  if (!code || !/^[A-Za-z0-9_-]{16}$/.test(code)) return false;
+  const slot = Math.floor(Date.now() / KIOSK_SLOT_MS);
+  return [slot, slot - 1].some((s) => safeEqual(kioskAt(centerId, s), code));
+}
+/** The code inside whatever the phone read: the full link (…/center/me?c=CODE) or the bare code. */
+export function kioskCodeFrom(raw: string) {
+  const s = raw.trim().slice(0, 300);
+  return s.match(/[?&]c=([A-Za-z0-9_-]{16})(?:&|$)/)?.[1] ?? (/^[A-Za-z0-9_-]{16}$/.test(s) ? s : null);
+}
+
 // =================================================================== zone + self check-in
 
 export const MAX_ACCURACY_M = 100;     // a reading vaguer than this isn't trusted
 const ACCURACY_SLACK_M = 30;           // allowance for GPS drift at the edge of the zone
 const GRACE_MIN = 10;                  // minutes after the shift start before it counts as late
+const OPEN_LIMIT_MS = 16 * 3600_000;   // a shift is open for at most 16 hours
 
 export function distanceM(lat1: number, lng1: number, lat2: number, lng2: number) {
   const R = 6371000, rad = (x: number) => (x * Math.PI) / 180;
@@ -178,8 +214,12 @@ export async function myAttendance(user: SessionUser) {
     q<{ day: string }>(`SELECT to_char(day,'YYYY-MM-DD') AS day FROM center_staff_shifts
                          WHERE staff_id = $1 AND day < $2 AND check_out_at IS NULL AND cancelled_at IS NULL ORDER BY day DESC LIMIT 5`, [emp.id, today]),
   ]);
-  const open = shifts.find((s) => s.day === today && !s.check_out_at && !s.cancelled) ?? null;
-  return { emp, center, today, shifts, open, forgotten };
+  const cutoff = Date.now() - OPEN_LIMIT_MS;
+  const open = shifts.find((s) => !s.check_out_at && !s.cancelled && s.check_in_at.getTime() > cutoff) ?? null;
+  // her latest check-out in the last 12 hours (an evening shift's check-out may fall on the next date)
+  const lastOut = open ? null : shifts.filter((s) => s.check_out_at && !s.cancelled && s.check_out_at.getTime() > Date.now() - 12 * 3600_000)
+    .sort((x, y) => y.check_out_at!.getTime() - x.check_out_at!.getTime())[0] ?? null;
+  return { emp, center, today, shifts, open, lastOut, forgotten: forgotten.filter((f) => !open || f.day !== open.day) };
 }
 
 function shiftStart(center: Center, staffShift: string, now: Date): { period: Period; start: number } {
@@ -187,8 +227,30 @@ function shiftStart(center: Center, staffShift: string, now: Date): { period: Pe
   return { period: p, start: periodBounds(center, p).start };
 }
 
-/** Self check-in / check-out from inside the zone, on an approved device. The server's clock is the record. */
-export async function punch(user: SessionUser, pos: Position): Promise<{ kind: "in" | "out"; at: Date; late_min: number; distance: number }> {
+/**
+ * Minutes late — only for the first check-in of her period on a working day, measured from the shift start or, when an
+ * approved permission (استئذان) covers the start, from the end of that permission.
+ */
+async function lateFor(c: PoolClient, center: Center, emp: { id: string; shift: string }, day: string, now: Date) {
+  if (!(await isWorkday(center, day))) return 0;
+  const { period, start } = shiftStart(center, emp.shift, now);
+  const earlier = await c.query<{ check_in_at: Date }>(
+    `SELECT check_in_at FROM center_staff_shifts WHERE staff_id = $1 AND day = $2 AND cancelled_at IS NULL`, [emp.id, day]);
+  if (earlier.rows.some((r) => periodAt(center, r.check_in_at) === period)) return 0;
+  const perm = await c.query<{ from_time: string; to_time: string }>(
+    `SELECT to_char(from_time,'HH24:MI') AS from_time, to_char(to_time,'HH24:MI') AS to_time FROM center_leave_requests
+      WHERE staff_id = $1 AND kind = 'permission' AND status = 'approved' AND from_day = $2`, [emp.id, day]);
+  let from = start;
+  for (const p of perm.rows) if (minutesOf(p.from_time) <= start + GRACE_MIN && minutesOf(p.to_time) > from) from = minutesOf(p.to_time);
+  const late = riyadhParts(now).minutes - from;
+  return late > GRACE_MIN ? late : 0;
+}
+
+/**
+ * Self check-in / check-out from inside the zone, on an approved device. The server's clock is the record.
+ * `intent` is what her screen said: a stale screen (e.g. she checked in on her laptop) never flips her state silently.
+ */
+export async function punch(user: SessionUser, pos: Position, intent: "in" | "out", code: string | null): Promise<{ kind: "in" | "out"; at: Date; late_min: number; distance: number | null }> {
   const emp = await one<{ id: string; center_id: string; shift: string; user_id: string }>(
     `SELECT cs.id, cs.center_id, cs.shift, cs.user_id FROM center_staff cs JOIN centers c ON c.id = cs.center_id
       WHERE cs.user_id = $1 AND cs.ended_on IS NULL AND c.archived_at IS NULL`, [user.id]);
@@ -199,31 +261,46 @@ export async function punch(user: SessionUser, pos: Position): Promise<{ kind: "
     `SELECT s.device_id FROM auth_sessions s JOIN center_staff_devices d ON d.id = s.device_id
       WHERE s.id = $1 AND d.user_id = $2 AND d.status = 'approved'`, [user.session_id, user.id]);
   if (!dev) throw new CenterError("سجّلي الحضور من جهازك المعتمد.", "device");
+  if (!kioskCodeOk(center.id, code)) throw new CenterError("امسحي رمز «شاشة التحضير» في الاستقبال (يتغير كل 30 ثانية).", "code");
   const z = zoneCheck(center, pos);
-  if (!z.ok) throw new CenterError(z.message, z.code);
+  const flags: string[] = [];
+  // the reception code proves presence; a vague GPS indoors or a centre without a set location is accepted and marked
+  if (!z.ok && (z.code === "inaccurate" || z.code === "no_zone")) flags.push(z.code === "inaccurate" ? "gps_weak" : "no_zone");
+  else if (!z.ok) throw new CenterError(z.message, z.code);
+  const distance = z.ok ? z.distance : null;
   const now = new Date();
   const day = riyadhDateKey(now);
   const acc = Math.round(pos.accuracy);
+  const fix = sha256(`${user.id}:${pos.lat.toFixed(5)},${pos.lng.toFixed(5)}`);
   return tx(async (c) => {
     await c.query(`SELECT 1 FROM center_staff WHERE id = $1 FOR UPDATE`, [emp.id]);   // one punch at a time
+    // the open shift is the latest one of the last 16 hours, whatever its date (an evening shift may end after midnight)
     const { rows } = await c.query<{ id: string; check_in_at: Date }>(
-      `SELECT id, check_in_at FROM center_staff_shifts WHERE staff_id = $1 AND day = $2 AND check_out_at IS NULL AND cancelled_at IS NULL`, [emp.id, day]);
+      `SELECT id, check_in_at FROM center_staff_shifts WHERE staff_id = $1 AND check_out_at IS NULL AND cancelled_at IS NULL
+          AND check_in_at > now() - interval '16 hours' ORDER BY check_in_at DESC LIMIT 1`, [emp.id]);
     const open = rows[0];
-    if (open) {
+    if (intent === "out") {
+      if (!open) throw new CenterError("لا يوجد حضور مفتوح لتسجيل انصرافه. حدّثي الصفحة.", "stale");
       if (now.getTime() - open.check_in_at.getTime() < 60_000) throw new CenterError("سجّلتِ حضورك قبل لحظات. سجّلي الانصراف عند خروجك.", "too_soon");
-      if (now.getTime() - open.check_in_at.getTime() > 16 * 3600_000) throw new CenterError("مضت أكثر من 16 ساعة على تسجيل حضورك. تواصلي مع الإدارة لتصحيحه.", "too_long");
-      await c.query(`UPDATE center_staff_shifts SET check_out_at = now(), out_distance_m = $2, out_accuracy_m = $3, out_device = $4 WHERE id = $1`,
-        [open.id, z.distance, acc, dev.device_id]);
+      await c.query(`UPDATE center_staff_shifts SET check_out_at = now(), out_distance_m = $2, out_accuracy_m = $3, out_device = $4,
+                       flags = flags || $5::text[] WHERE id = $1`, [open.id, distance, acc, dev.device_id, flags.map((f) => `out_${f}`)]);
       await c.query(`INSERT INTO center_staff_shift_events (shift_id, kind, by_user) VALUES ($1,'check_out',$2)`, [open.id, user.id]);
-      return { kind: "out" as const, at: now, late_min: 0, distance: z.distance };
+      return { kind: "out" as const, at: now, late_min: 0, distance };
     }
-    const { start } = shiftStart(center, emp.shift, now);
-    const late = Math.max(0, riyadhParts(now).minutes - start - GRACE_MIN);
+    if (open) throw new CenterError("حضورك مسجّل مسبقاً. حدّثي الصفحة.", "stale");
+    const justOut = await c.query(`SELECT 1 FROM center_staff_shifts WHERE staff_id = $1 AND cancelled_at IS NULL AND check_out_at > now() - interval '1 minute'`, [emp.id]);
+    if (justOut.rows.length) throw new CenterError("سجّلتِ انصرافك قبل لحظات.", "too_soon");
+    const late = await lateFor(c, center, emp, day, now);
+    // odd-looking fixes are recorded for the administration to look at (a browser can be fed a fake position)
+    if (pos.accuracy < 3) flags.push("precise");
+    if (distance !== null && distance < 2) flags.push("centre_point");
+    const prev = await c.query(`SELECT 1 FROM center_staff_shifts WHERE staff_id = $1 AND in_fix_hash = $2 LIMIT 1`, [emp.id, fix]);
+    if (prev.rows.length) flags.push("same_fix");
     const ins = await c.query<{ id: string }>(
-      `INSERT INTO center_staff_shifts (center_id, staff_id, day, check_in_at, late_min, in_distance_m, in_accuracy_m, in_device, source)
-       VALUES ($1,$2,$3, now(), $4, $5, $6, $7, 'self') RETURNING id`, [center.id, emp.id, day, late > 0 ? late + GRACE_MIN : 0, z.distance, acc, dev.device_id]);
+      `INSERT INTO center_staff_shifts (center_id, staff_id, day, check_in_at, late_min, in_distance_m, in_accuracy_m, in_device, source, flags, in_fix_hash)
+       VALUES ($1,$2,$3, now(), $4, $5, $6, $7, 'self', $8, $9) RETURNING id`, [center.id, emp.id, day, late, distance, acc, dev.device_id, flags, fix]);
     await c.query(`INSERT INTO center_staff_shift_events (shift_id, kind, by_user) VALUES ($1,'check_in',$2)`, [ins.rows[0].id, user.id]);
-    return { kind: "in" as const, at: now, late_min: late > 0 ? late + GRACE_MIN : 0, distance: z.distance };
+    return { kind: "in" as const, at: now, late_min: late, distance };
   });
 }
 
@@ -254,12 +331,14 @@ export async function correctShift(actor: SessionUser, center: Center, d:
       if (d.day > today) throw new CenterError("لا يُسجَّل دوام في المستقبل.");
       if (d.day < t.hired_on || (t.ended_on && d.day > t.ended_on)) throw new CenterError("اليوم خارج فترة عمل الموظفة.");
       const inAt = riyadhToUtc(d.day, minutesOf(d.inTime));
-      const outAt = d.outTime ? riyadhToUtc(d.day, minutesOf(d.outTime)) : null;
+      let outAt = d.outTime ? riyadhToUtc(d.day, minutesOf(d.outTime)) : null;
+      if (outAt && outAt <= inAt) outAt = new Date(outAt.getTime() + 86400_000);   // an evening shift ending after midnight
       if (inAt > new Date() || (outAt && outAt > new Date())) throw new CenterError("الوقت لم يأتِ بعد.");
-      if (outAt && outAt <= inAt) throw new CenterError("وقت الانصراف بعد وقت الحضور.");
+      if (outAt && outAt.getTime() - inAt.getTime() > OPEN_LIMIT_MS) throw new CenterError("المدة أطول من 16 ساعة. تأكدي من الوقت.");
+      // an open shift may run up to 16 hours: treat it so, or two shifts could cover the same hours
       const overlap = await c.query(
         `SELECT 1 FROM center_staff_shifts WHERE staff_id = $1 AND cancelled_at IS NULL
-            AND tstzrange(check_in_at, COALESCE(check_out_at, check_in_at + interval '1 minute')) && tstzrange($2::timestamptz, COALESCE($3::timestamptz, $2::timestamptz + interval '1 minute'))`,
+            AND tstzrange(check_in_at, COALESCE(check_out_at, check_in_at + interval '16 hours')) && tstzrange($2::timestamptz, COALESCE($3::timestamptz, $2::timestamptz + interval '16 hours'))`,
         [t.id, inAt, outAt]);
       if (overlap.rows.length) throw new CenterError("يتداخل مع دوام مسجّل لهذه الموظفة. صحّحي المسجّل أو ألغيه أولاً.", "overlap");
       const ins = await c.query<{ id: string }>(
@@ -288,7 +367,12 @@ export async function correctShift(actor: SessionUser, center: Center, d:
       let outAt = riyadhToUtc(s.day, minutesOf(d.outTime));
       if (outAt <= s.check_in_at) outAt = new Date(outAt.getTime() + 86400_000);
       if (outAt > new Date()) throw new CenterError("الوقت لم يأتِ بعد.");
-      if (outAt.getTime() - s.check_in_at.getTime() > 16 * 3600_000) throw new CenterError("المدة أطول من 16 ساعة. تأكدي من الوقت.");
+      if (outAt.getTime() - s.check_in_at.getTime() > OPEN_LIMIT_MS) throw new CenterError("المدة أطول من 16 ساعة. تأكدي من الوقت.");
+      const overlap = await c.query(
+        `SELECT 1 FROM center_staff_shifts WHERE staff_id = $1 AND id <> $2 AND cancelled_at IS NULL
+            AND tstzrange(check_in_at, COALESCE(check_out_at, check_in_at + interval '16 hours')) && tstzrange($3::timestamptz, $4::timestamptz)`,
+        [s.staff_id, s.id, s.check_in_at, outAt]);
+      if (overlap.rows.length) throw new CenterError("يتداخل هذا الانصراف مع دوام آخر مسجّل. صحّحي ذاك أولاً.", "overlap");
       await c.query(`UPDATE center_staff_shifts SET check_out_at = $2 WHERE id = $1`, [s.id, outAt]);
       await c.query(`INSERT INTO center_staff_shift_events (shift_id, kind, by_user, before, after, note_enc) VALUES ($1,'correction_out',$2,$3,$4,$5)`,
         [s.id, actor.id, JSON.stringify({ out: null }), JSON.stringify({ out: outAt }), encrypt(d.reason)]);
@@ -312,7 +396,10 @@ export async function requestLeave(user: SessionUser, d: LeaveInput) {
   if (!Object.hasOwn(LEAVE_KINDS, d.kind)) throw new CenterError("اختاري نوع الطلب.");
   const today = riyadhDateKey(new Date());
   // a sick leave can be filed after the fact (up to 30 days); everything else is asked for in advance or for today
-  if (d.from_day < (d.kind === "sick" ? addDaysKey(today, -30) : today)) throw new CenterError(d.kind === "sick" ? "الإجازة المرضية تُرفع خلال 30 يوماً." : "لا يُطلب يوم مضى.");
+  // sick leave can be filed after the fact (30 days), an emergency one within a week; everything else in advance or for today
+  const earliest = d.kind === "sick" ? addDaysKey(today, -30) : d.kind === "emergency" ? addDaysKey(today, -7) : today;
+  if (d.from_day < earliest) throw new CenterError(d.kind === "sick" ? "الإجازة المرضية تُرفع خلال 30 يوماً." : d.kind === "emergency" ? "الإجازة الاضطرارية تُرفع خلال أسبوع." : "لا يُطلب يوم مضى.");
+  if (addDaysKey(d.from_day, 60) < d.to_day) throw new CenterError("الطلب الواحد 61 يوماً كحد أقصى. قسّميه على طلبين.");
   if (d.to_day > addDaysKey(today, 180)) throw new CenterError("الطلب خلال ستة أشهر قادمة.");
   if (d.to_day < d.from_day) throw new CenterError("تاريخ النهاية بعد تاريخ البداية.");
   if (d.kind === "permission" && (d.from_day !== d.to_day || !d.from_time || !d.to_time || d.to_time <= d.from_time)) throw new CenterError("الاستئذان في يوم واحد، ووقت النهاية بعد البداية.");
@@ -364,17 +451,17 @@ export async function decideLeave(actor: SessionUser, centerId: string, id: stri
     await audit(`center.leave.${approve ? "approve" : "reject"}`, "center_leave", id, actor.id, {}, c);
     await enqueue(c, { to: l.email, template: "center_request_decision", dedupeKey: `center_leave_decision:${id}`, params: {
       name: l.full_name.split(" ")[0], kind: `${LEAVE_KINDS[l.kind]} (طلب ${l.number})`, decision: approve ? "اعتُمد" : "رُفض",
-      note: note ?? "", link: absUrl("/center/me") } });
+      note_enc: encrypt(note ?? "")!, link: absUrl("/center/me") } });
   });
 }
 
 export type LeaveRow = { id: string; number: string; staff_id: string; full_name: string; kind: string; from_day: string; to_day: string;
   from_time: string | null; to_time: string | null; reason_enc: string; status: string; decided_by_name: string | null;
-  decision_note_enc: string | null; created_at: Date; user_id: string };
+  decision_note_enc: string | null; created_at: Date; user_id: string; staff_role: string; permissions: string[] | null };
 
 const LEAVE_COLS = `l.id, l.number::text, l.staff_id, u.full_name, l.kind, to_char(l.from_day,'YYYY-MM-DD') AS from_day, to_char(l.to_day,'YYYY-MM-DD') AS to_day,
   to_char(l.from_time,'HH24:MI') AS from_time, to_char(l.to_time,'HH24:MI') AS to_time, l.reason_enc, l.status, du.full_name AS decided_by_name,
-  l.decision_note_enc, l.created_at, cs.user_id`;
+  l.decision_note_enc, l.created_at, cs.user_id, u.staff_role, u.permissions`;
 
 export async function listLeave(centerId: string, opts: { staffId?: string; pending?: boolean; limit?: number } = {}) {
   const params: unknown[] = [centerId];
@@ -395,9 +482,9 @@ export type TimesheetRow = {
   staff_id: string; user_id: string; full_name: string; job_title: string; staff_role: string; shift: string; contract_type: string;
   daily_hours: number; monthly_salary: number;
   expected_days: number; present_days: number; absent_days: number; leave_days: Record<string, number>; worked_min: number; expected_min: number;
-  late_count: number; late_min: number; missing_out: number; corrections: number; permission_min: number;
+  late_count: number; late_min: number; missing_out: number; corrections: number; permission_min: number; extra_days: number; flagged: number;
 };
-export type DayCell = { day: string; workday: boolean; holiday: string | null; shifts: { id: string; in: Date; out: Date | null; late: number; source: string }[];
+export type DayCell = { day: string; workday: boolean; holiday: string | null; shifts: { id: string; in: Date; out: Date | null; late: number; source: string; flags: string[] }[];
   leave: string | null; status: "present" | "absent" | "leave" | "off" | "future" | "partial" };
 
 export function monthBounds(month: string) {
@@ -423,8 +510,8 @@ export async function timesheet(center: Center, month: string, staffId?: string)
   if (!staff.length) return { rows: [] as TimesheetRow[], days: new Map<string, DayCell[]>() };
   const ids = staff.map((s) => s.id);
   const [shifts, leaves, holidays, corrections] = await Promise.all([
-    q<{ id: string; staff_id: string; day: string; check_in_at: Date; check_out_at: Date | null; late_min: number; source: string }>(
-      `SELECT id, staff_id, to_char(day,'YYYY-MM-DD') AS day, check_in_at, check_out_at, late_min, source FROM center_staff_shifts
+    q<{ id: string; staff_id: string; day: string; check_in_at: Date; check_out_at: Date | null; late_min: number; source: string; flags: string[] }>(
+      `SELECT id, staff_id, to_char(day,'YYYY-MM-DD') AS day, check_in_at, check_out_at, late_min, source, flags FROM center_staff_shifts
         WHERE staff_id = ANY($1) AND day BETWEEN $2 AND $3 AND cancelled_at IS NULL ORDER BY check_in_at`, [ids, start, end]),
     q<{ staff_id: string; kind: string; from_day: string; to_day: string; from_time: string | null; to_time: string | null }>(
       `SELECT staff_id, kind, to_char(from_day,'YYYY-MM-DD') AS from_day, to_char(to_day,'YYYY-MM-DD') AS to_day,
@@ -434,7 +521,7 @@ export async function timesheet(center: Center, month: string, staffId?: string)
       [center.id, start, end]),
     q<{ staff_id: string; n: number }>(
       `SELECT s.staff_id, count(*)::int AS n FROM center_staff_shift_events e JOIN center_staff_shifts s ON s.id = e.shift_id
-        WHERE s.staff_id = ANY($1) AND s.day BETWEEN $2 AND $3 AND e.kind LIKE 'correction%' GROUP BY s.staff_id`, [ids, start, end]),
+        WHERE s.staff_id = ANY($1) AND s.day BETWEEN $2 AND $3 AND (e.kind LIKE 'correction%' OR e.kind = 'cancel') GROUP BY s.staff_id`, [ids, start, end]),
   ]);
   const hol = new Map(holidays.map((h) => [h.day, h.title]));
   const days: string[] = [];
@@ -442,48 +529,59 @@ export async function timesheet(center: Center, month: string, staffId?: string)
 
   const rows: TimesheetRow[] = [];
   const detail = new Map<string, DayCell[]>();
+  const nowMin = riyadhParts(new Date()).minutes;
   for (const s of staff) {
     const mine = shifts.filter((x) => x.staff_id === s.id);
     const myLeave = leaves.filter((l) => l.staff_id === s.id);
     const hours = Number(s.daily_hours);
+    // today only counts once her period is over (or she has come in): no "absent" at 7 in the morning
+    const shiftEnd = toMinutes(s.shift === "morning" ? center.morning_end : center.evening_end);
     const leaveDays: Record<string, number> = {};
-    let expected = 0, present = 0, absent = 0, permissionMin = 0;
+    let expected = 0, present = 0, absent = 0, extra = 0, permissionMin = 0;
     const cells: DayCell[] = [];
     for (const day of days) {
       const employed = day >= s.hired_on && (!s.ended_on || day <= s.ended_on);
       const workday = employed && center.workdays.includes(weekdayOfKey(day)) && !hol.has(day);
       const dayShifts = mine.filter((x) => x.day === day);
       const leave = myLeave.find((l) => l.kind !== "permission" && l.from_day <= day && l.to_day >= day) ?? null;
-      for (const p of myLeave.filter((l) => l.kind === "permission" && l.from_day === day)) permissionMin += minutesOf(p.to_time!) - minutesOf(p.from_time!);
+      const open = day < today || (day === today && (dayShifts.length > 0 || nowMin > shiftEnd));
       let status: DayCell["status"];
-      if (day > today) status = "future";
+      if (!open) status = "future";
       else if (dayShifts.length) status = dayShifts.some((x) => !x.check_out_at) && day < today ? "partial" : "present";
       else if (!workday) status = "off";
       else if (leave) status = "leave";
       else status = "absent";
-      if (workday && day <= today) {
+      if (workday && open) {
         if (leave && !dayShifts.length) leaveDays[leave.kind] = (leaveDays[leave.kind] ?? 0) + 1;
-        else expected++;
+        else {
+          expected++;
+          // approved permissions shorten that day's expected hours (never below zero)
+          const perm = myLeave.filter((l) => l.kind === "permission" && l.from_day === day)
+            .reduce((a, p) => a + minutesOf(p.to_time!) - minutesOf(p.from_time!), 0);
+          permissionMin += Math.min(perm, Math.round(hours * 60));
+        }
       }
-      if (dayShifts.length) present++;
+      if (dayShifts.length) { present++; if (!workday) extra++; }
       if (status === "absent") absent++;
       cells.push({ day, workday, holiday: hol.get(day) ?? null, leave: leave ? LEAVE_KINDS[leave.kind] : null, status,
-        shifts: dayShifts.map((x) => ({ id: x.id, in: x.check_in_at, out: x.check_out_at, late: x.late_min, source: x.source })) });
+        shifts: dayShifts.map((x) => ({ id: x.id, in: x.check_in_at, out: x.check_out_at, late: x.late_min, source: x.source, flags: x.flags })) });
     }
     const closed = mine.filter((x) => x.check_out_at);
     rows.push({
       staff_id: s.id, user_id: s.user_id, full_name: s.full_name, job_title: s.job_title, staff_role: s.staff_role, shift: s.shift,
       contract_type: s.contract_type, daily_hours: hours, monthly_salary: Number(s.monthly_salary),
-      expected_days: expected, present_days: present, absent_days: absent, leave_days: leaveDays,
+      expected_days: expected, present_days: present, absent_days: absent, leave_days: leaveDays, extra_days: extra,
       worked_min: Math.round(closed.reduce((a, x) => a + (x.check_out_at!.getTime() - x.check_in_at.getTime()) / 60000, 0)),
-      expected_min: Math.round(expected * hours * 60) - permissionMin,
-      late_count: mine.filter((x) => x.late_min > 0).length, late_min: mine.reduce((a, x) => a + x.late_min, 0),
+      expected_min: Math.max(0, Math.round(expected * hours * 60) - permissionMin),
+      late_count: new Set(mine.filter((x) => x.late_min > 0).map((x) => x.day)).size, late_min: mine.reduce((a, x) => a + x.late_min, 0),
       missing_out: mine.filter((x) => !x.check_out_at && x.day < today).length,
       corrections: corrections.find((x) => x.staff_id === s.id)?.n ?? 0, permission_min: permissionMin,
+      flagged: mine.filter((x) => x.flags.length > 0).length,
     });
     detail.set(s.id, cells);
   }
   return { rows, days: detail };
 }
 
-export const hm = (min: number) => `${Math.floor(Math.abs(min) / 60)}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
+export const hm = (min: number) => `${min < 0 ? "-" : ""}${Math.floor(Math.abs(min) / 60)}:${String(Math.abs(min) % 60).padStart(2, "0")}`;
+const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));

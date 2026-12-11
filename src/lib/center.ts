@@ -292,6 +292,12 @@ export async function saveClass(actor: SessionUser, centerId: string, id: string
       await audit("center.class.create", "center_class", rows[0].id, actor.id, { name: d.name }, c);
       return rows[0].id;
     }
+    // moving a class to the other period would put a child in two classes of the same period
+    const clash = await c.query(
+      `SELECT 1 FROM center_classes k WHERE k.id = $1 AND k.period <> $2
+          AND EXISTS (SELECT 1 FROM center_children ch WHERE $1 IN (ch.class_id, ch.class2_id) AND ch.class2_id IS NOT NULL AND ch.left_on IS NULL)`,
+      [id, d.period]);
+    if (clash.rows.length) throw new CenterError("في هذا الفصل أطفال مسجلون في الفترتين؛ تغيير فترته يجعل فصليهم في فترة واحدة. انقلهم أولاً.", "period_clash");
     const { rowCount } = await c.query(
       `UPDATE center_classes SET name=$3, period=$4, age_from=$5, age_to=$6, capacity=$7, teacher_id=$8
         WHERE id = $1 AND center_id = $2 AND archived_at IS NULL`, [id, centerId, d.name, d.period, d.age_from, d.age_to, d.capacity, d.teacher_id]);
@@ -305,7 +311,7 @@ export async function saveClass(actor: SessionUser, centerId: string, id: string
 export async function archiveClass(actor: SessionUser, centerId: string, id: string) {
   const exists = await one<{ archived: boolean; kids: number }>(
     `SELECT archived_at IS NOT NULL AS archived,
-            (SELECT count(*)::int FROM center_children WHERE class_id = $1 AND left_on IS NULL) AS kids
+            (SELECT count(*)::int FROM center_children WHERE $1 IN (class_id, class2_id) AND left_on IS NULL) AS kids
        FROM center_classes WHERE id = $1 AND center_id = $2`, [id, centerId]);
   if (!exists) throw new CenterError("الفصل غير موجود.");
   if (exists.archived) return;

@@ -10,6 +10,7 @@ const NAV: { href: string; label: string; perm?: CenterPermission; any?: CenterP
   { href: "/center", label: "الرئيسية" },
   { href: "/center/me", label: "حضوري", staffOnly: true },
   { href: "/center/attendance", label: "الحضور", perm: "center.attendance.children" },
+  { href: "/center/kiosk", label: "شاشة التحضير", any: ["center.attendance.children", "center.attendance.staff"] },
   { href: "/center/children", label: "الأطفال", any: ["center.children.all", "center.children.manage", "center.attendance.children", "center.health.alerts"] },
   { href: "/center/staff", label: "الموظفات", perm: "center.staff.view" },
   { href: "/center/timesheet", label: "دوام الموظفات", perm: "center.attendance.staff" },

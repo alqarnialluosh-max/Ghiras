@@ -60,6 +60,10 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
   // centre staff: only from an approved device (two are approved on first use; any other one is a request to the administration)
   let deviceId: string | null = null;
   if (user.role === "staff" && isCenterRole(user.staff_role)) {
+    // a former employee is told so here (and files no device requests)
+    const active = await one(`SELECT 1 FROM center_staff cs JOIN centers c ON c.id = cs.center_id
+                               WHERE cs.user_id = $1 AND cs.ended_on IS NULL AND c.archived_at IS NULL`, [user.id]);
+    if (!active) return fail("لا يوجد عمل فعّال لهذا الحساب في المركز. تواصلي مع الإدارة.", undefined, values);
     const name = (await one<{ full_name: string }>(`SELECT full_name FROM users WHERE id = $1`, [user.id]))?.full_name ?? "";
     const gate = await deviceGate(user.id, name);
     if (!gate.ok) { await audit("auth.device_refused", "user", user.id, user.id); return fail(gate.message, undefined, values); }

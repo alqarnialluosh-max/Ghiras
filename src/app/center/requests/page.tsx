@@ -1,6 +1,6 @@
 import { requireCenterPerm } from "@/lib/auth";
 import { currentCenter } from "@/lib/center";
-import { LEAVE_KINDS, listDevices, listLeave, openText } from "@/lib/center-staff-time";
+import { LEAVE_KINDS, listDevices, listLeave, openText, oversees } from "@/lib/center-staff-time";
 import { canCenter } from "@/lib/permissions";
 import { decideDeviceAction, decideLeaveAction } from "./actions";
 
@@ -37,6 +37,8 @@ export default async function Requests({ searchParams }: { searchParams: Promise
   const pendingLeave = leave.filter((l) => l.status === "pending"), pastLeave = leave.filter((l) => l.status !== "pending");
   const pendingDevices = devices.filter((d) => d.status === "pending"), otherDevices = devices.filter((d) => d.status !== "pending");
   const mine = (uid: string) => uid === user.id;
+  // someone else's request that isn't hers to decide (a manager's, or wider permissions): no reason shown, the owner decides
+  const mayDecide = (t: { user_id: string; staff_role: string; permissions: string[] | null }) => oversees(user, t);
 
   return (
     <>
@@ -53,9 +55,10 @@ export default async function Requests({ searchParams }: { searchParams: Promise
               <article key={l.id} className="panel p-5" aria-label={`طلب ${l.number}`}>
                 <p className="font-medium">{l.full_name} · {LEAVE_KINDS[l.kind]} <span className="text-muted">#{l.number}</span></p>
                 <p className="text-sm text-muted" dir="ltr">{l.kind === "permission" ? `${l.from_day} ${l.from_time}–${l.to_time}` : l.from_day === l.to_day ? l.from_day : `${l.from_day} → ${l.to_day}`}</p>
-                <p className="mt-2 text-sm">السبب: {openText(l.reason_enc)}</p>
+                {mayDecide(l) && <p className="mt-2 text-sm">السبب: {openText(l.reason_enc)}</p>}
                 {mine(l.user_id) ? <p className="mt-3 text-sm text-muted">طلبك أنتِ: يقرّره غيرك.</p>
-                  : <Decide action={decideLeaveAction} id={l.id} approve="اعتماد" reject="رفض" />}
+                  : mayDecide(l) ? <Decide action={decideLeaveAction} id={l.id} approve="اعتماد" reject="رفض" />
+                  : <p className="mt-3 text-sm text-muted">يقرّره المالك.</p>}
               </article>
             ))}
           </div>
@@ -84,7 +87,8 @@ export default async function Requests({ searchParams }: { searchParams: Promise
                 <p className="font-medium">{d.full_name} · {d.label} <span className="text-muted">#{d.number}</span></p>
                 <p className="text-sm text-muted">طُلب {d.requested_at.toLocaleString("ar-SA-u-nu-latn-ca-gregory", { timeZone: "Asia/Riyadh", dateStyle: "medium", timeStyle: "short" })}</p>
                 {mine(d.user_id) ? <p className="mt-3 text-sm text-muted">جهازك أنتِ: يعتمده غيرك.</p>
-                  : <Decide action={decideDeviceAction} id={d.id} approve="اعتماد الجهاز" reject="رفض" />}
+                  : mayDecide(d) ? <Decide action={decideDeviceAction} id={d.id} approve="اعتماد الجهاز" reject="رفض" />
+                  : <p className="mt-3 text-sm text-muted">يعتمده المالك.</p>}
               </article>
             ))}
           </div>
@@ -98,7 +102,7 @@ export default async function Requests({ searchParams }: { searchParams: Promise
                       <td className="p-3">{d.full_name}</td>
                       <td className="p-3">{d.label} <span className="text-muted">#{d.number}</span>{d.auto_approved && <span className="block text-xs text-muted">اعتُمد تلقائياً</span>}</td>
                       <td className="p-3"><span className={`chip ${STATUS[d.status][0]}`}>{STATUS[d.status][1]}</span></td>
-                      <td className="p-3">{!mine(d.user_id) && (d.status === "approved" || d.status === "revoked") && (
+                      <td className="p-3">{!mine(d.user_id) && mayDecide(d) && (d.status === "approved" || d.status === "revoked") && (
                         <form action={decideDeviceAction.bind(null, d.status === "approved" ? "revoke" : "approve")}><input type="hidden" name="id" value={d.id} />
                           <button className={`btn btn-ghost btn-sm ${d.status === "approved" ? "text-bad" : ""}`} type="submit">
                             {d.status === "approved" ? "إيقاف" : "إعادة اعتماد"}</button></form>)}</td>

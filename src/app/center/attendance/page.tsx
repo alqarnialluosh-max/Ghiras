@@ -5,8 +5,8 @@ import { dayRegister, decryptReason, isWorkday, periodAt, REASONS, type Period }
 import { q } from "@/lib/db";
 import { canCenter } from "@/lib/permissions";
 import { realDate } from "@/lib/center-validation";
-import { addDaysKey, riyadhDateKey, timeLabel } from "@/lib/time";
-import { holidayAction } from "./actions";
+import { addDaysKey, hhmmLabel, riyadhDateKey, timeLabel } from "@/lib/time";
+import { correctAttendanceAction, holidayAction } from "./actions";
 import { RowActions, Station } from "./Station";
 
 const DONE: Record<string, [string, string]> = {
@@ -14,9 +14,10 @@ const DONE: Record<string, [string, string]> = {
   holiday_cancelled: ["alert-ok", "أُلغيت الإجازة."],
   holiday_dup: ["alert-error", "يوجد إجازة مسجلة في هذا اليوم."],
   holiday_error: ["alert-error", "تعذّر حفظ الإجازة. تأكد من التاريخ والاسم."],
+  fixed: ["alert-ok", "حُفظ التصحيح مع سببه، والسجل السابق محفوظ."],
 };
 
-export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ day?: string; period?: string; class?: string; done?: string }> }) {
+export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ day?: string; period?: string; class?: string; done?: string; msg?: string }> }) {
   const user = await requireCenterPerm("center.attendance.children");
   const sp = await searchParams;
   const center = await currentCenter(user);
@@ -66,6 +67,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         </div>
       </div>
       {sp.done && DONE[sp.done] && <p role="status" className={`alert ${DONE[sp.done][0]} mb-6`}>{DONE[sp.done][1]}</p>}
+      {sp.done === "fix_err" && <p role="alert" className="alert alert-error mb-6">{sp.msg?.slice(0, 200) || "تعذّر حفظ التصحيح."}</p>}
 
       {isToday && workday && (
         <div className="mb-8">
@@ -95,7 +97,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         <div className="panel overflow-x-auto">
           <table className="w-full text-[.95rem]">
             <thead className="bg-wash text-start text-sm text-muted">
-              <tr><th className="p-3 text-start">الطفل</th><th className="p-3 text-start">الحالة</th><th className="p-3 text-start">الدخول / الخروج</th><th className="p-3 text-start">ولي الأمر</th>{isToday && <th className="p-3 text-start">إجراء</th>}</tr>
+              <tr><th className="p-3 text-start">الطفل</th><th className="p-3 text-start">الحالة</th><th className="p-3 text-start">الدخول / الخروج</th><th className="p-3 text-start">ولي الأمر</th>{(isToday || canException) && <th className="p-3 text-start">إجراء</th>}</tr>
             </thead>
             <tbody className="divide-y divide-line">
               {rows.map((r) => {
@@ -122,7 +124,24 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                         : r.notice_emailed === false ? <span className="text-bad">لا يوجد بريد — اتصلي بولي الأمر</span>
                         : <span className="text-muted">أُرسل إشعار، بانتظار الرد</span>)}
                     </td>
-                    {isToday && <td className="p-3"><RowActions childId={r.child_id} state={state} canException={canException} /></td>}
+                    {(isToday || canException) && (
+                      <td className="p-3">
+                        {isToday && <RowActions childId={r.child_id} state={state} canException={canException} />}
+                        {canException && (
+                          <details className="mt-2"><summary className="cursor-pointer text-sm text-muted">تصحيح</summary>
+                            <form action={correctAttendanceAction} className="mt-2 grid gap-1 text-xs">
+                              <input type="hidden" name="child_id" value={r.child_id} /><input type="hidden" name="day" value={day} /><input type="hidden" name="period" value={period} />
+                              <label>الحالة <select name="status" className="input h-8 text-xs" defaultValue={r.status ?? "present"}>
+                                <option value="present">حاضر</option><option value="absent">غائب</option></select></label>
+                              <label>الدخول <input name="in_time" type="time" dir="ltr" className="input h-8 text-xs" defaultValue={r.check_in_at ? hhmmLabel(r.check_in_at) : ""} /></label>
+                              <label>الخروج <input name="out_time" type="time" dir="ltr" className="input h-8 text-xs" defaultValue={r.check_out_at ? hhmmLabel(r.check_out_at) : ""} /></label>
+                              <label>السبب <input name="reason" className="input h-8 text-xs" maxLength={300} required placeholder="مثال: نسيت الاستقبال المسح" /></label>
+                              <button className="btn btn-ghost btn-sm" type="submit">حفظ التصحيح</button>
+                            </form>
+                          </details>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

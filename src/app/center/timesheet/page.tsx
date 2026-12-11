@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requireCenterPerm } from "@/lib/auth";
 import { currentCenter, isUuid } from "@/lib/center";
-import { hm, LEAVE_KINDS, monthBounds, timesheet, type DayCell } from "@/lib/center-staff-time";
+import { daysAr, hm, LEAVE_KINDS, minutesAr, monthBounds, timesheet, type DayCell } from "@/lib/center-staff-time";
+import { canCenter } from "@/lib/permissions";
 import { riyadhDateKey, timeLabel, weekdayOfKey } from "@/lib/time";
 import { correctionAction } from "./actions";
 
@@ -22,6 +23,9 @@ export default async function Timesheet({ searchParams }: { searchParams: Promis
   const staffId = isUuid(sp.staff) ? sp.staff : undefined;
   const { rows, days } = await timesheet(center, month, staffId);
   const one = staffId ? rows[0] : null;
+  const seeSalary = canCenter(user, "center.finance.view");   // salaries are financial data, not attendance
+  const FLAG: Record<string, string> = { precise: "دقة موقع غير طبيعية", centre_point: "نقطة المركز بالضبط", same_fix: "نفس إحداثيات سابقة",
+    gps_weak: "موقع ضعيف (بالرمز)", no_zone: "بدون موقع للمركز", out_gps_weak: "انصراف بموقع ضعيف", out_no_zone: "انصراف بدون موقع" };
   const { start, end } = monthBounds(month);
   const link = (o: Record<string, string | undefined>) => {
     const p = new URLSearchParams(Object.entries({ month, staff: staffId, ...o }).filter((e): e is [string, string] => !!e[1]));
@@ -57,14 +61,15 @@ export default async function Timesheet({ searchParams }: { searchParams: Promis
               {rows.map((r) => (
                 <tr key={r.staff_id} className="align-top">
                   <td className="p-3"><Link href={link({ staff: r.staff_id })} className="font-medium hover:underline">{r.full_name}</Link><p className="text-xs text-muted">{r.job_title}</p></td>
-                  <td className="p-3">{r.present_days} / {r.expected_days} يوم</td>
-                  <td className="p-3">{r.absent_days ? <span className="text-bad">{r.absent_days} يوم</span> : "—"}</td>
+                  <td className="p-3">{r.present_days} / {daysAr(r.expected_days)}{r.extra_days > 0 && <p className="text-xs text-muted">منها {daysAr(r.extra_days)} خارج الدوام</p>}</td>
+                  <td className="p-3">{r.absent_days ? <span className="text-bad">{daysAr(r.absent_days)}</span> : "—"}</td>
                   <td className="p-3">{leaveSummary(r) || "—"}{r.permission_min > 0 && <p className="text-xs text-muted">استئذان {hm(r.permission_min)}</p>}</td>
                   <td className="p-3" dir="ltr">{hm(r.worked_min)} / {hm(r.expected_min)}</td>
-                  <td className="p-3">{r.late_count ? `${r.late_count} مرة · ${r.late_min} د` : "—"}</td>
+                  <td className="p-3">{r.late_count ? `${daysAr(r.late_count)} · ${minutesAr(r.late_min)}` : "—"}</td>
                   <td className="p-3">
                     {r.missing_out > 0 && <span className="chip chip-warn">انصراف غير مسجّل ×{r.missing_out}</span>}
                     {r.corrections > 0 && <span className="chip border border-line ms-1">تصحيحات ×{r.corrections}</span>}
+                    {r.flagged > 0 && <span className="chip chip-bad ms-1">تحضير للمراجعة ×{r.flagged}</span>}
                   </td>
                 </tr>
               ))}
@@ -75,8 +80,9 @@ export default async function Timesheet({ searchParams }: { searchParams: Promis
 
       {one && (
         <>
-          <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {([["الحضور", `${one.present_days}/${one.expected_days}`], ["الغياب", one.absent_days], ["الساعات", hm(one.worked_min)], ["التأخر", `${one.late_min} د`], ["الراتب", `${one.monthly_salary} ر.س`]] as const).map(([k, v]) => (
+          <div className={`mb-6 grid grid-cols-2 gap-3 ${seeSalary ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
+            {([["الحضور", `${one.present_days}/${one.expected_days}`], ["الغياب", String(one.absent_days)], ["الساعات", hm(one.worked_min)], ["التأخر", minutesAr(one.late_min)],
+               ...(seeSalary ? [["الراتب", `${one.monthly_salary} ر.س`]] : [])] as [string, string][]).map(([k, v]) => (
               <div key={k} className="panel p-3 text-center"><p className="text-sm text-muted">{k}</p><p className="font-display text-xl" dir="ltr">{v}</p></div>
             ))}
           </div>
@@ -92,7 +98,8 @@ export default async function Timesheet({ searchParams }: { searchParams: Promis
                       {c.shifts.map((s) => (
                         <div key={s.id} className="mb-2">
                           <span dir="ltr">{timeLabel(s.in)} → {s.out ? timeLabel(s.out) : "—"}</span>
-                          {s.late > 0 && <span className="text-bad"> · متأخرة {s.late} د</span>}
+                          {s.late > 0 && <span className="text-bad"> · متأخرة {minutesAr(s.late)}</span>}
+                          {s.flags.map((f) => <span key={f} className="chip chip-bad ms-1">{FLAG[f] ?? f}</span>)}
                           {s.source === "correction" && <span className="chip border border-line ms-1">تصحيح إداري</span>}
                           <form action={correctionAction.bind(null, s.out ? "cancel" : "out")} className="mt-1 flex flex-wrap items-center gap-1">
                             <input type="hidden" name="month" value={month} /><input type="hidden" name="staff" value={one.staff_id} /><input type="hidden" name="shift" value={s.id} />
@@ -106,14 +113,14 @@ export default async function Timesheet({ searchParams }: { searchParams: Promis
                       ))}
                     </td>
                     <td className="p-3">
-                      {c.workday && (
+                      {c.status !== "future" && (
                         <details><summary className="cursor-pointer text-sm text-muted">إضافة دوام</summary>
                           <form action={correctionAction.bind(null, "add")} className="mt-2 grid gap-1">
                             <input type="hidden" name="month" value={month} />
                             <input type="hidden" name="staff" value={one.staff_id} /><input type="hidden" name="day" value={c.day} />
                             <label className="text-xs">حضور <input name="in_time" type="time" dir="ltr" className="input h-8 text-xs" required /></label>
                             <label className="text-xs">انصراف <input name="out_time" type="time" dir="ltr" className="input h-8 text-xs" /></label>
-                            <input name="reason" className="input h-8 text-xs" placeholder="السبب (مثال: تعطل جوالها)" maxLength={300} required />
+                            <label className="text-xs">السبب <input name="reason" className="input h-8 text-xs" placeholder="مثال: تعطل جوالها" maxLength={300} required /></label>
                             <button className="btn btn-ghost btn-sm" type="submit">حفظ</button>
                           </form>
                         </details>

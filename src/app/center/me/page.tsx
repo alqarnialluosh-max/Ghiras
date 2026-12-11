@@ -1,6 +1,6 @@
 import { requireCenterPerm } from "@/lib/auth";
-import { LEAVE_KINDS, listDevices, listLeave, myAttendance, openText } from "@/lib/center-staff-time";
-import { timeLabel } from "@/lib/time";
+import { kioskCodeFrom, LEAVE_KINDS, listDevices, listLeave, minutesAr, myAttendance, openText } from "@/lib/center-staff-time";
+import { keyLabel, timeLabel } from "@/lib/time";
 import { cancelLeaveAction } from "./actions";
 import { LeaveForm } from "./LeaveForm";
 import { Punch } from "./Punch";
@@ -16,7 +16,7 @@ const DEVICE: Record<string, [string, string]> = {
   approved: ["chip-ok", "معتمد"], pending: ["chip-warn", "بانتظار الاعتماد"], rejected: ["chip-bad", "مرفوض"], revoked: ["chip-bad", "موقوف"],
 };
 
-export default async function MyAttendance({ searchParams }: { searchParams: Promise<{ done?: string }> }) {
+export default async function MyAttendance({ searchParams }: { searchParams: Promise<{ done?: string; c?: string }> }) {
   const user = await requireCenterPerm();
   const sp = await searchParams;
   if (user.role === "admin") return <p className="panel p-8 text-center text-muted">هذه الصفحة للموظفات: تحضيرهن وطلباتهن. دوام الموظفات في «دوام الموظفات».</p>;
@@ -35,13 +35,14 @@ export default async function MyAttendance({ searchParams }: { searchParams: Pro
         <h2 id="punch-h" className="text-xl">{me.open ? `حاضرة منذ ${timeLabel(me.open.check_in_at)}` : "التحضير"}</h2>
         <p className="mt-1 text-sm text-muted">{me.center.name} · يُسجَّل الوقت من الخادم، ويُحفظ بُعدك عن المركز فقط لا موقعك.</p>
         {me.forgotten.length > 0 && (
-          <p className="alert alert-error mt-4">لم تسجّلي انصرافك يوم {me.forgotten.map((f) => f.day).join("، ")}. تواصلي مع الإدارة لتصحيحه.</p>
+          <p className="alert alert-error mt-4">لم تسجّلي انصرافك يوم {me.forgotten.map((f) => keyLabel(f.day)).join("، ")}. تواصلي مع الإدارة لتصحيحه.</p>
         )}
-        <div className="mt-4"><Punch zone={zone} open={!!me.open} /></div>
+        <div className="mt-4"><Punch zone={zone} mode={me.open ? "open" : me.lastOut ? "done" : "none"} lastOut={me.lastOut?.check_out_at ? timeLabel(me.lastOut.check_out_at) : null}
+          initialCode={sp.c ? kioskCodeFrom(sp.c) : null} /></div>
         {todays.length > 0 && (
           <ul className="mt-4 space-y-1 text-sm">
             {todays.map((s) => (
-              <li key={s.id}>حضور {timeLabel(s.check_in_at)}{s.late_min > 0 ? ` (متأخرة ${s.late_min} د)` : ""} · انصراف {s.check_out_at ? timeLabel(s.check_out_at) : "—"}</li>
+              <li key={s.id}>حضور {timeLabel(s.check_in_at)}{s.late_min > 0 ? ` (متأخرة ${minutesAr(s.late_min)})` : ""} · انصراف {s.check_out_at ? timeLabel(s.check_out_at) : "—"}</li>
             ))}
           </ul>
         )}
@@ -74,7 +75,8 @@ export default async function MyAttendance({ searchParams }: { searchParams: Pro
 
         <section className="panel p-6" aria-labelledby="dev-h">
           <h2 id="dev-h" className="text-xl">أجهزتي</h2>
-          <p className="mt-1 text-sm text-muted">تدخلين من جهازين معتمدين (جوالك ولابتوبك). أي جهاز آخر يحتاج اعتماد الإدارة: ادخلي منه مرة ويُرفع الطلب تلقائياً.</p>
+          <p className="mt-1 text-sm text-muted">تدخلين من جهازين معتمدين (جوالك ولابتوبك). أي جهاز أو متصفح آخر يحتاج اعتماد الإدارة: ادخلي منه مرة ويُرفع الطلب تلقائياً.
+            ادخلي دائماً من متصفحك المعتاد (Safari أو Chrome)، لا من داخل واتساب أو تطبيق البريد، فكل منها يُحسب جهازاً مستقلاً.</p>
           <ul className="mt-4 divide-y divide-line">
             {devices.map((d) => (
               <li key={d.id} className="flex items-center justify-between gap-2 py-3 text-sm">

@@ -122,7 +122,7 @@ export async function dayRegister(user: SessionUser, center: Center, day: string
     params.push(emp.id);
     // her classes' records, plus today's children moved into her class (their record stays under the old class)
     scope = `AND ch.left_on IS NULL AND ((k.teacher_id = $${params.length} AND k.archived_at IS NULL)
-               OR ch.class_id IN (SELECT id FROM center_classes WHERE teacher_id = $${params.length} AND archived_at IS NULL))`;
+               OR ch.id IN (SELECT child_id FROM center_child_classes WHERE teacher_id = $${params.length} AND archived_at IS NULL))`;
   }
   if (classId && isUuid(classId)) { params.push(classId); scope += ` AND k.id = $${params.length}`; }
   return q<RegisterRow>(
@@ -130,8 +130,8 @@ export async function dayRegister(user: SessionUser, center: Center, day: string
           rows AS (
             SELECT child_id, class_id, id AS att_id FROM rec
             UNION ALL
-            SELECT ch.id, ch.class_id, NULL FROM center_children ch
-              JOIN center_classes kk ON kk.id = ch.class_id AND kk.period = $3 AND kk.archived_at IS NULL
+            SELECT ch.id, cc.class_id, NULL FROM center_children ch
+              JOIN center_child_classes cc ON cc.child_id = ch.id AND cc.period = $3 AND cc.archived_at IS NULL
              WHERE ch.center_id = $1 AND ch.enrolled_on <= $2 AND (ch.left_on IS NULL OR ch.left_on > $2)
                AND NOT EXISTS (SELECT 1 FROM rec WHERE rec.child_id = ch.id))
      SELECT ch.id AS child_id, ch.full_name, k.name AS class_name, k.period,
@@ -150,15 +150,23 @@ export async function dayRegister(user: SessionUser, center: Center, day: string
 
 type Method = "scanner" | "camera" | "manual";
 
-/** The child's current (active) class and its period — locks the child row so scans, cron and staff act one at a time. */
-async function lockChildClass(c: PoolClient, childId: string) {
-  const { rows } = await c.query<{ class_id: string | null; period: Period | null; archived: boolean; left: boolean }>(
-    `SELECT ch.class_id, k.period, (k.archived_at IS NOT NULL) AS archived, (ch.left_on IS NOT NULL) AS left
-       FROM center_children ch LEFT JOIN center_classes k ON k.id = ch.class_id WHERE ch.id = $1 FOR UPDATE OF ch`, [childId]);
-  const r = rows[0];
-  if (!r || r.left) throw new CenterError("انسحب هذا الطفل من المركز.", "scope");   // a withdrawal may have committed meanwhile
-  if (!r?.class_id || !r.period || r.archived) throw new CenterError("الطفل غير مسجل في فصل فعّال. حدّدي فصله في ملفه أولاً.", "no_class");
-  return { classId: r.class_id, period: r.period };
+/**
+ * The child's class for the period running now — a child in both periods has one class in each — and locks the child row
+ * so scans, cron and staff act one at a time. `period` forces a period (the cron knows which one it is closing).
+ */
+async function lockChildClass(c: PoolClient, childId: string, center: Center, period?: Period) {
+  const { rows } = await c.query<{ left: boolean }>(`SELECT left_on IS NOT NULL AS left FROM center_children WHERE id = $1 FOR UPDATE`, [childId]);
+  if (!rows[0] || rows[0].left) throw new CenterError("انسحب هذا الطفل من المركز.", "scope");   // a withdrawal may have committed meanwhile
+  const k = await c.query<{ class_id: string; period: Period }>(
+    `SELECT class_id, period FROM center_child_classes WHERE child_id = $1 AND archived_at IS NULL`, [childId]);
+  if (!k.rows.length) throw new CenterError("الطفل غير مسجل في فصل فعّال. حدّدي فصله في ملفه أولاً.", "no_class");
+  const want = period ?? (k.rows.length > 1 ? periodAt(center) : k.rows[0].period);
+  const hit = k.rows.find((r) => r.period === want);
+  if (!hit) {
+    if (period) throw new CenterError("الطفل غير مسجل في هذه الفترة.", "no_class");
+    return { classId: k.rows[0].class_id, period: k.rows[0].period };   // only one period: that's the child's period
+  }
+  return { classId: hit.class_id, period: hit.period };
 }
 
 async function event(c: PoolClient, attId: string, kind: string, method: string, by: string | null, note?: string | null) {
@@ -197,7 +205,7 @@ export async function checkInOrPickup(user: SessionUser, center: Center, childId
           ORDER BY is_primary DESC, full_name`, [childId]);
       return { kind: "pickup", child_id: childId, name: child.full_name, since: open.check_in_at, alert, contacts: contacts.rows };
     }
-    const { classId, period } = await lockChildClass(c, childId);
+    const { classId, period } = await lockChildClass(c, childId, center);
     const { rows } = await c.query<{ id: string; status: string; check_out_at: Date | null; out_by: string | null }>(
       `SELECT a.id, a.status, a.check_out_at, u.full_name AS out_by FROM center_attendance a
          LEFT JOIN users u ON u.id = a.check_out_by WHERE a.child_id = $1 AND a.day = $2 AND a.period = $3`, [childId, day, period]);
@@ -263,7 +271,7 @@ export async function markAbsent(user: SessionUser, center: Center, childId: str
   if (child.enrolled_on > day) throw new CenterError("يبدأ تسجيل هذا الطفل في تاريخ لاحق.");
   if (!(await isWorkday(center, day))) throw new CenterError("اليوم ليس يوم دوام في المركز (عطلة أو إجازة).", "closed");
   return tx(async (c) => {
-    const { classId, period } = await lockChildClass(c, childId);
+    const { classId, period } = await lockChildClass(c, childId, center);
     const b = periodBounds(center, period), now = nowMinutes();
     // no "your child is absent" emails at dawn or after the period is over
     if (now < b.start - 60 || now > b.end) throw new CenterError("يُسجَّل الغياب خلال وقت الفترة فقط.", "out_of_hours");
@@ -342,15 +350,15 @@ export async function runAutoAbsence(now = new Date()) {
         if (minute < b.cutoff || minute > b.end + 120) continue;   // only between the cutoff and a little after the period
         // children registered after the cutoff (e.g. enrolled this morning) are not "absent" on their first day
         const missing = await q<{ id: string }>(
-          `SELECT ch.id FROM center_children ch JOIN center_classes k ON k.id = ch.class_id AND k.period = $3 AND k.archived_at IS NULL
+          `SELECT ch.id FROM center_children ch JOIN center_child_classes cc ON cc.child_id = ch.id AND cc.period = $3 AND cc.archived_at IS NULL
             WHERE ch.center_id = $1 AND ch.enrolled_on <= $2 AND ch.left_on IS NULL AND ch.created_at < $4
               AND NOT EXISTS (SELECT 1 FROM center_attendance a WHERE a.child_id = ch.id AND a.day = $2 AND a.period = $3)`,
           [center.id, day, period, riyadhToUtc(day, b.cutoff)]);
         for (const ch of missing) {
           try {
             await tx(async (c) => {
-              const cls = await lockChildClass(c, ch.id).catch(() => null);
-              if (!cls || cls.period !== period) return;   // class changed meanwhile
+              const cls = await lockChildClass(c, ch.id, center, period).catch(() => null);
+              if (!cls) return;   // class or period changed meanwhile
               const ins = await c.query<{ id: string }>(
                 `INSERT INTO center_attendance (center_id, child_id, class_id, day, period, status, auto_absent) VALUES ($1,$2,$3,$4,$5,'absent', true)
                  ON CONFLICT (child_id, day, period) DO NOTHING RETURNING id`, [center.id, ch.id, cls.classId, day, period]);
@@ -400,3 +408,66 @@ export async function replyToNotice(token: string, kind: string, text: string | 
 
 export const decryptReason = (enc: string | null) => decrypt(enc);
 export { currentCenter };
+
+// ------------------------------------------------------------------ corrections by the administration
+
+export type AttendanceFix = { childId: string; day: string; period: Period; status: "present" | "absent"; inTime: string | null; outTime: string | null; reason: string };
+
+/**
+ * The owner / management set a child's record for a day and period (e.g. a scan was missed, a wrong pickup button).
+ * The old values and the reason are kept as an append-only event; nothing is deleted.
+ */
+export async function correctAttendance(actor: SessionUser, center: Center, d: AttendanceFix) {
+  if (!canCenter(actor, "center.children.manage")) throw new CenterError("تصحيح الحضور للإدارة.");
+  const today = riyadhDateKey(new Date());
+  if (d.day > today) throw new CenterError("لا يُصحَّح يوم لم يأتِ بعد.");
+  const child = await getChild(actor, center.id, d.childId);
+  if (!child) throw new CenterError("الطفل غير موجود.", "scope");
+  if (d.day < child.enrolled_on || (child.left_on && d.day >= child.left_on)) throw new CenterError("اليوم خارج فترة تسجيل الطفل.");
+  const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  if (d.status === "present") {
+    if (!d.inTime) throw new CenterError("اختاري وقت الحضور.");
+    if (d.outTime && mins(d.outTime) <= mins(d.inTime)) throw new CenterError("وقت الانصراف بعد وقت الحضور.");
+  }
+  const inAt = d.status === "present" && d.inTime ? riyadhToUtc(d.day, mins(d.inTime)) : null;
+  const outAt = d.status === "present" && d.outTime ? riyadhToUtc(d.day, mins(d.outTime)) : null;
+  if ((inAt && inAt > new Date()) || (outAt && outAt > new Date())) throw new CenterError("الوقت لم يأتِ بعد.");
+  const late = inAt ? mins(d.inTime!) > periodBounds(center, d.period).cutoff : false;
+  return tx(async (c) => {
+    await c.query(`SELECT 1 FROM center_children WHERE id = $1 FOR UPDATE`, [d.childId]);
+    const { rows } = await c.query<{ id: string; status: string; check_in_at: Date | null; check_out_at: Date | null; class_id: string }>(
+      `SELECT id, status, check_in_at, check_out_at, class_id FROM center_attendance WHERE child_id = $1 AND day = $2 AND period = $3 FOR UPDATE`,
+      [d.childId, d.day, d.period]);
+    const a = rows[0];
+    const before = a ? { status: a.status, in: a.check_in_at, out: a.check_out_at } : null;
+    const after = { status: d.status, in: inAt, out: outAt };
+    // a check-out by correction has no contact button pressed: it says so instead
+    const outNote = outAt ? encrypt(`سُجّل الانصراف بتصحيح إداري: ${d.reason}`) : null;
+    let attId: string;
+    if (a) {
+      await c.query(
+        `UPDATE center_attendance SET status = $2, late = $3, check_in_at = $4, check_in_by = CASE WHEN $4::timestamptz IS NULL THEN NULL ELSE $7::uuid END,
+                check_in_method = CASE WHEN $4::timestamptz IS NULL THEN NULL ELSE 'correction' END,
+                check_out_at = $5, check_out_by = CASE WHEN $5::timestamptz IS NULL THEN NULL ELSE $7::uuid END,
+                pickup_contact = CASE WHEN $5::timestamptz IS NULL THEN NULL ELSE pickup_contact END,
+                pickup_exception_enc = CASE WHEN $5::timestamptz IS NULL THEN NULL WHEN pickup_contact IS NULL THEN COALESCE(pickup_exception_enc, $6) ELSE pickup_exception_enc END
+          WHERE id = $1`, [a.id, d.status, late, inAt, outAt, outNote, actor.id]);
+      attId = a.id;
+    } else {
+      const { rows: k } = await c.query<{ class_id: string }>(
+        `SELECT class_id FROM center_child_classes WHERE child_id = $1 AND period = $2 ORDER BY archived_at NULLS FIRST LIMIT 1`, [d.childId, d.period]);
+      if (!k[0]) throw new CenterError("الطفل غير مسجل في هذه الفترة.");
+      const ins = await c.query<{ id: string }>(
+        `INSERT INTO center_attendance (center_id, child_id, class_id, day, period, status, late, check_in_at, check_in_by, check_in_method, check_out_at, check_out_by, pickup_exception_enc)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $8::timestamptz IS NULL THEN NULL ELSE $10::uuid END, CASE WHEN $8::timestamptz IS NULL THEN NULL ELSE 'correction' END,
+                 $9, CASE WHEN $9::timestamptz IS NULL THEN NULL ELSE $10::uuid END, $11) RETURNING id`,
+        [center.id, d.childId, k[0].class_id, d.day, d.period, d.status, late, inAt, outAt, actor.id, outNote]);
+      attId = ins.rows[0].id;
+    }
+    await c.query(`INSERT INTO center_attendance_events (attendance_id, kind, method, by_user, note_enc, before, after) VALUES ($1,'correction','correction',$2,$3,$4,$5)`,
+      [attId, actor.id, encrypt(d.reason), before ? JSON.stringify(before) : null, JSON.stringify(after)]);
+    // an absence turned into presence: the guardian no longer needs to explain it
+    if (d.status === "present") await c.query(`UPDATE email_outbox SET status = 'skipped', error = 'صُحّح الغياب إلى حضور' WHERE dedupe_key = $1 AND status = 'queued'`, [`center_absence:${attId}`]);
+    await audit("center.attendance.correction", "center_child", d.childId, actor.id, { day: d.day, period: d.period }, c);
+  });
+}

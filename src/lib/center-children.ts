@@ -21,21 +21,31 @@ async function scope(user: SessionUser, centerId: string): Promise<{ sql: string
   if (!emp || emp.center_id !== centerId) return null;
   return {
     // a teacher never sees a child who has left (data minimisation); the administration keeps the closed file
-    sql: `ch.center_id = $1 AND ch.left_on IS NULL AND ch.class_id IN (SELECT id FROM center_classes WHERE teacher_id = $2 AND archived_at IS NULL)`,
+    sql: `ch.center_id = $1 AND ch.left_on IS NULL
+            AND ch.id IN (SELECT child_id FROM center_child_classes WHERE teacher_id = $2 AND archived_at IS NULL)`,
     params: [centerId, emp.id],
   };
 }
 
 export type ChildRow = {
   id: string; full_name: string; birth_date: string; gender: string; class_id: string | null; class_name: string | null;
-  class_archived: boolean; enrolled_on: string; left_on: string | null; left_reason_enc: string | null; has_bracelet: boolean; primary_name: string | null;
+  class_archived: boolean; class_period: string | null; class2_id: string | null; class2_name: string | null; class2_period: string | null; enrolled_on: string; left_on: string | null; left_reason_enc: string | null; has_bracelet: boolean; primary_name: string | null;
 };
 
 const CHILD_COLS = `ch.id, ch.full_name, to_char(ch.birth_date,'YYYY-MM-DD') AS birth_date, ch.gender, ch.class_id, k.name AS class_name,
-  (k.archived_at IS NOT NULL) AS class_archived,
+  (k.archived_at IS NOT NULL) AS class_archived, k.period AS class_period,
+  ch.class2_id, k2.name AS class2_name, k2.period AS class2_period,
   to_char(ch.enrolled_on,'YYYY-MM-DD') AS enrolled_on, to_char(ch.left_on,'YYYY-MM-DD') AS left_on, ch.left_reason_enc,
   EXISTS (SELECT 1 FROM center_bracelets b WHERE b.child_id = ch.id AND b.revoked_at IS NULL) AS has_bracelet,
   (SELECT full_name FROM center_child_contacts g WHERE g.child_id = ch.id AND g.is_primary AND g.removed_at IS NULL) AS primary_name`;
+
+/** "الزهور (صباحي) + القمر (مسائي)" — the child's classes with their periods. */
+export function classesLabel(c: Pick<ChildRow, "class_name" | "class_archived" | "class_period" | "class2_name" | "class2_period">) {
+  if (!c.class_name) return "بدون فصل";
+  const per = (p: string | null) => (p === "evening" ? "مسائي" : "صباحي");
+  const first = `${c.class_name}${c.class_archived ? " (مؤرشف)" : ""}`;
+  return c.class2_name ? `${first} (${per(c.class_period)}) + ${c.class2_name} (${per(c.class2_period)})` : `${first} · ${c.class_period === "evening" ? "الفترة المسائية" : "الفترة الصباحية"}`;
+}
 
 export const LIST_LIMIT = 500;
 /** Up to LIST_LIMIT children; `truncated` says there were more. */
@@ -44,10 +54,10 @@ export async function listChildren(user: SessionUser, centerId: string, opts: { 
   if (!s) return { rows: [] as ChildRow[], truncated: false };
   const params = [...s.params];
   let where = s.sql + (opts.left ? " AND ch.left_on IS NOT NULL" : " AND ch.left_on IS NULL");
-  if (opts.classId && isUuid(opts.classId)) { params.push(opts.classId); where += ` AND ch.class_id = $${params.length}`; }
+  if (opts.classId && isUuid(opts.classId)) { params.push(opts.classId); where += ` AND $${params.length} IN (ch.class_id, ch.class2_id)`; }
   if (opts.q) { params.push(`%${opts.q.replace(/[%_\\]/g, (m) => "\\" + m)}%`); where += ` AND ch.full_name ILIKE $${params.length}`; }
   const rows = await q<ChildRow>(
-    `SELECT ${CHILD_COLS} FROM center_children ch LEFT JOIN center_classes k ON k.id = ch.class_id
+    `SELECT ${CHILD_COLS} FROM center_children ch LEFT JOIN center_classes k ON k.id = ch.class_id LEFT JOIN center_classes k2 ON k2.id = ch.class2_id
       WHERE ${where} ORDER BY ch.full_name LIMIT ${LIST_LIMIT + 1}`, params);
   return { rows: rows.slice(0, LIST_LIMIT), truncated: rows.length > LIST_LIMIT };
 }
@@ -58,7 +68,7 @@ export async function getChild(user: SessionUser, centerId: string, childId: str
   const s = await scope(user, centerId);
   if (!s) return null;
   return one<ChildRow>(
-    `SELECT ${CHILD_COLS} FROM center_children ch LEFT JOIN center_classes k ON k.id = ch.class_id
+    `SELECT ${CHILD_COLS} FROM center_children ch LEFT JOIN center_classes k ON k.id = ch.class_id LEFT JOIN center_classes k2 ON k2.id = ch.class2_id
       WHERE ${s.sql} AND ch.id = $${s.params.length + 1}`, [...s.params, childId]);
 }
 
@@ -87,9 +97,9 @@ export async function childPrivate(user: SessionUser, centerId: string, childId:
 // ------------------------------------------------------------------ writes (children.manage)
 
 async function lockChild(c: PoolClient, centerId: string, childId: string) {
-  const { rows } = await c.query<{ id: string; left_on: Date | null; enrolled_on: string; birth_date: string; full_name: string; class_id: string | null; notes_enc: string | null }>(
+  const { rows } = await c.query<{ id: string; left_on: Date | null; enrolled_on: string; birth_date: string; full_name: string; class_id: string | null; class2_id: string | null; notes_enc: string | null }>(
     `SELECT id, left_on, to_char(enrolled_on,'YYYY-MM-DD') AS enrolled_on, to_char(birth_date,'YYYY-MM-DD') AS birth_date,
-            full_name, class_id, notes_enc
+            full_name, class_id, class2_id, notes_enc
        FROM center_children WHERE id = $1 AND center_id = $2 FOR UPDATE`, [childId, centerId]);
   if (!rows[0]) throw new CenterError("الطفل غير موجود في هذا المركز.", "not_found");
   if (rows[0].left_on) throw new CenterError("انسحب هذا الطفل، وملفه محفوظ للاطلاع فقط.", "child_left");
@@ -101,9 +111,9 @@ async function lockChild(c: PoolClient, centerId: string, childId: string) {
  * Someone without center.children.all may only place children in classes she teaches.
  */
 async function assertClass(c: PoolClient, actor: SessionUser, centerId: string, classId: string | null, birth: string, childId?: string) {
-  if (!classId) return;
-  const { rows } = await c.query<{ capacity: number; age_from: number; age_to: number; teacher_id: string | null; name: string }>(
-    `SELECT capacity, age_from, age_to, teacher_id, name FROM center_classes WHERE id = $1 AND center_id = $2 AND archived_at IS NULL FOR UPDATE`,
+  if (!classId) return null;
+  const { rows } = await c.query<{ capacity: number; age_from: number; age_to: number; teacher_id: string | null; name: string; period: string }>(
+    `SELECT capacity, age_from, age_to, teacher_id, name, period FROM center_classes WHERE id = $1 AND center_id = $2 AND archived_at IS NULL FOR UPDATE`,
     [classId, centerId]);
   const k = rows[0];
   if (!k) throw new CenterError("اختر فصلاً من فصول هذا المركز.");
@@ -112,15 +122,25 @@ async function assertClass(c: PoolClient, actor: SessionUser, centerId: string, 
     if (!emp || k.teacher_id !== emp.id) throw new CenterError("تستطيعين التسجيل في فصلك فقط.");
   }
   const n = await c.query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM center_children WHERE class_id = $1 AND left_on IS NULL AND id <> COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000')`,
+    `SELECT count(*)::int AS n FROM center_children WHERE $1 IN (class_id, class2_id) AND left_on IS NULL AND id <> COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000')`,
     [classId, childId ?? null]);
   if (n.rows[0].n >= k.capacity) throw new CenterError(`فصل ${k.name} ممتلئ (${k.capacity} أطفال). اختر فصلاً آخر أو زد سعته.`);
   const age = Number(ageYears(birth, riyadhDateKey(new Date())));
   if (age < k.age_from || age > k.age_to) throw new CenterError(`عمر الطفل (${age} سنوات) خارج أعمار فصل ${k.name} (${k.age_from}–${k.age_to}).`);
+  return k.period;
+}
+
+/** Both classes checked; a child in both periods has one morning and one evening class. */
+async function assertClasses(c: PoolClient, actor: SessionUser, centerId: string, d: { class_id: string | null; class2_id: string | null; birth_date: string }, childId?: string) {
+  if (d.class2_id && !d.class_id) throw new CenterError("اختر فصل الفترة أولاً.");
+  if (d.class2_id && d.class2_id === d.class_id) throw new CenterError("اختر فصلين مختلفين للفترتين.");
+  const p1 = await assertClass(c, actor, centerId, d.class_id, d.birth_date, childId);
+  const p2 = await assertClass(c, actor, centerId, d.class2_id, d.birth_date, childId);
+  if (p1 && p2 && p1 === p2) throw new CenterError("الطفل في الفترتين: اختر فصلاً صباحياً وفصلاً مسائياً.");
 }
 
 export type ChildInput = {
-  full_name: string; birth_date: string; gender: "m" | "f"; class_id: string | null; enrolled_on: string;
+  full_name: string; birth_date: string; gender: "m" | "f"; class_id: string | null; class2_id: string | null; enrolled_on: string;
   national_id: string | null; notes: string | null;
 };
 export type ContactInput = {
@@ -140,15 +160,15 @@ async function insertContact(c: PoolClient, actor: SessionUser, childId: string,
 export async function addChild(actor: SessionUser, centerId: string, d: ChildInput, guardian: ContactInput) {
   if (d.enrolled_on < d.birth_date) throw new CenterError("تاريخ التسجيل لا يكون قبل تاريخ الميلاد.");
   return tx(async (c) => {
-    await assertClass(c, actor, centerId, d.class_id, d.birth_date);
+    await assertClasses(c, actor, centerId, d);
     const { rows } = await c.query<{ id: string }>(
-      `INSERT INTO center_children (center_id, class_id, full_name, birth_date, gender, national_id_enc, notes_enc, enrolled_on, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-      [centerId, d.class_id, d.full_name, d.birth_date, d.gender, d.national_id ? encrypt(d.national_id) : null,
+      `INSERT INTO center_children (center_id, class_id, class2_id, full_name, birth_date, gender, national_id_enc, notes_enc, enrolled_on, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      [centerId, d.class_id, d.class2_id, d.full_name, d.birth_date, d.gender, d.national_id ? encrypt(d.national_id) : null,
        d.notes ? encrypt(d.notes) : null, d.enrolled_on, actor.id]);
     const id = rows[0].id;
     await insertContact(c, actor, id, { ...guardian, is_guardian: true }, true);
-    await audit("center.child.create", "center_child", id, actor.id, { center: centerId, class: d.class_id }, c);
+    await audit("center.child.create", "center_child", id, actor.id, { center: centerId, class: d.class_id, class2: d.class2_id }, c);
     return id;
   });
 }
@@ -157,16 +177,16 @@ export async function updateChild(actor: SessionUser, centerId: string, childId:
   return tx(async (c) => {
     const ch = await lockChild(c, centerId, childId);
     if (d.birth_date > ch.enrolled_on) throw new CenterError(`تاريخ الميلاد لا يكون بعد تاريخ التسجيل (${ch.enrolled_on}).`);
-    if (d.class_id !== ch.class_id || d.birth_date !== ch.birth_date) await assertClass(c, actor, centerId, d.class_id, d.birth_date, childId);
+    if (d.class_id !== ch.class_id || d.class2_id !== ch.class2_id || d.birth_date !== ch.birth_date) await assertClasses(c, actor, centerId, d, childId);
     await c.query(
-      `UPDATE center_children SET full_name = $2, birth_date = $3, gender = $4, class_id = $5,
+      `UPDATE center_children SET full_name = $2, birth_date = $3, gender = $4, class_id = $5, class2_id = $8,
               national_id_enc = COALESCE($6, national_id_enc), notes_enc = $7 WHERE id = $1`,
-      [childId, d.full_name, d.birth_date, d.gender, d.class_id, d.national_id ? encrypt(d.national_id) : null, d.notes ? encrypt(d.notes) : null]);
+      [childId, d.full_name, d.birth_date, d.gender, d.class_id, d.national_id ? encrypt(d.national_id) : null, d.notes ? encrypt(d.notes) : null, d.class2_id]);
     const oldNotes = decrypt(ch.notes_enc);
     // earlier values stay recoverable: plain fields as before/after, the private notes encrypted
     await audit("center.child.update", "center_child", childId, actor.id, {
-      before: { name: ch.full_name, birth: ch.birth_date, class: ch.class_id },
-      after: { name: d.full_name, birth: d.birth_date, class: d.class_id },
+      before: { name: ch.full_name, birth: ch.birth_date, class: ch.class_id, class2: ch.class2_id },
+      after: { name: d.full_name, birth: d.birth_date, class: d.class_id, class2: d.class2_id },
       national_id_changed: !!d.national_id,
       ...(oldNotes !== (d.notes ?? null) ? { notes_before_enc: ch.notes_enc } : {}),
     }, c);
@@ -209,6 +229,28 @@ export async function removeContact(actor: SessionUser, centerId: string, childI
     if (rows[0].is_primary) throw new CenterError("لا يمكن إزالة ولي الأمر الأساسي. اجعل غيره أساسياً أولاً.", "primary_remove");
     await c.query(`UPDATE center_child_contacts SET removed_at = now(), removed_by = $2 WHERE id = $1`, [contactId, actor.id]);
     await audit("center.contact.remove", "center_child", childId, actor.id, { contact: contactId }, c);
+  });
+}
+
+/** Corrects a person's details (a new phone number, a typo…). The old values stay in the audit log (the phone encrypted). */
+export async function updateContact(actor: SessionUser, centerId: string, childId: string, contactId: string, d: ContactInput) {
+  return tx(async (c) => {
+    await lockChild(c, centerId, childId);
+    const { rows } = await c.query<{ full_name: string; relation: string; phone_enc: string; email: string | null; is_guardian: boolean; can_pickup: boolean; is_primary: boolean }>(
+      `SELECT full_name, relation, phone_enc, email, is_guardian, can_pickup, is_primary FROM center_child_contacts
+        WHERE id = $1 AND child_id = $2 AND removed_at IS NULL FOR UPDATE`, [contactId, childId]);
+    const o = rows[0];
+    if (!o) throw new CenterError("الشخص غير موجود.", "not_found");
+    if (o.is_primary && (!d.is_guardian || !d.can_pickup)) throw new CenterError("ولي الأمر الأساسي يبقى ولي أمر مخوّلاً بالاستلام. اجعل غيره أساسياً أولاً.", "primary_flags");
+    if (!d.is_guardian && !d.can_pickup) throw new CenterError("اختر أنه ولي أمر أو مخوّل بالاستلام (أو الاثنين).");
+    await c.query(
+      `UPDATE center_child_contacts SET full_name = $2, relation = $3, phone_enc = $4, phone_hash = $5, email = $6, is_guardian = $7, can_pickup = $8 WHERE id = $1`,
+      [contactId, d.full_name, d.relation, encrypt(normalizeSaudiPhone(d.phone)), phoneHash(d.phone), d.email, d.is_guardian, d.can_pickup]);
+    await audit("center.contact.update", "center_child", childId, actor.id, {
+      contact: contactId,
+      before: { name: o.full_name, relation: o.relation, email: o.email, guardian: o.is_guardian, pickup: o.can_pickup, phone_enc: o.phone_enc },
+      after: { name: d.full_name, relation: d.relation, email: d.email, guardian: d.is_guardian, pickup: d.can_pickup },
+    }, c);
   });
 }
 
@@ -327,7 +369,7 @@ export async function braceletsForPrint(actor: SessionUser, centerId: string, by
   if (!s) return { rows: [], truncated: false };
   const params = [...s.params];
   let filter = "";
-  if (by.classId && isUuid(by.classId)) { params.push(by.classId); filter = `AND ch.class_id = $${params.length}`; }
+  if (by.classId && isUuid(by.classId)) { params.push(by.classId); filter = `AND $${params.length} IN (ch.class_id, ch.class2_id)`; }
   else {
     const ids = (by.ids ?? []).filter(isUuid).slice(0, PRINT_LIMIT);
     if (!ids.length) return { rows: [], truncated: false };

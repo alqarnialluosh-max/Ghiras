@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Disclosure } from "@/components/Disclosure";
 import { requireCenterPerm } from "@/lib/auth";
 import { currentCenter, isUuid, listClasses } from "@/lib/center";
-import { ageLabel, LIST_LIMIT, listChildren, PRINT_LIMIT } from "@/lib/center-children";
+import { ageLabel, LIST_LIMIT, listChildren, PRINT_LIMIT, classesLabel } from "@/lib/center-children";
 import { canCenter } from "@/lib/permissions";
 import { riyadhDateKey } from "@/lib/time";
 import { AddChildForm } from "./ChildForms";
@@ -46,7 +46,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
       {manage && !classId && withBracelet.length > PRINT_LIMIT && <p className="mb-6 text-sm text-muted">لطباعة الأسوار اختر فصلاً من القائمة أدناه.</p>}
       {manage && sp.left !== "1" && (
         <Disclosure summary="تسجيل طفل" initialOpen={false}>
-          <AddChildForm centerId={center.id} classes={classes.map((k) => ({ id: k.id, name: k.name }))} today={today} />
+          <AddChildForm centerId={center.id} classes={classes.map((k) => ({ id: k.id, name: k.name, period: k.period }))} today={today} />
         </Disclosure>
       )}
 
@@ -73,7 +73,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
                   {!c.has_bracelet && !c.left_on && <span className="chip chip-warn ms-2">بدون سوار</span>}
                 </p>
                 <p className="mt-1 text-sm text-muted">
-                  {ageLabel(c.birth_date, today)} · {c.class_name ? `${c.class_name}${c.class_archived ? " (مؤرشف)" : ""}` : "بدون فصل"}{c.primary_name ? ` · ولي الأمر: ${c.primary_name}` : ""}
+                  {ageLabel(c.birth_date, today)} · {classesLabel(c)}{c.primary_name ? ` · ولي الأمر: ${c.primary_name}` : ""}
                 </p>
               </Link>
             </li>

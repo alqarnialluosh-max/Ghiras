@@ -46,7 +46,7 @@ async def add_child(a, name, klass, guardian, phone):
     box = a.locator("details", has_text="تسجيل طفل")
     if await box.get_attribute("open") is None: await box.locator("summary").click()
     await box.locator("#f-full_name").fill(name); await box.locator("#f-birth_date").fill("2021-05-10")
-    await box.locator("select[name=gender]").select_option("f"); await box.locator("select[name=class_id]").select_option(label=klass)
+    await box.locator("select[name=gender]").select_option("f"); await box.locator("select[name=morning_class]").select_option(label=klass)
     await box.locator("#f-g_full_name").fill(guardian); await box.locator("#g-rel").fill("الأب"); await box.locator("#f-g_phone").fill(phone)
     await box.locator("button:has-text('تسجيل الطفل')").click()
     await a.wait_for_url("**/center/children/*?done=created")
@@ -169,9 +169,9 @@ async def main():
         # ---------- 5b) Edit keeps the chosen class across saves; a class with children can't be archived
         await a.goto(f"{BASE}/center/children/{kid_b}")
         ed = a.locator("details", has_text="تعديل").last; await ed.locator("summary").click()
-        await ed.locator("select[name=class_id]").select_option(label="النجوم")
+        await ed.locator("select[name=morning_class]").select_option(label="النجوم")
         await ed.locator("button:has-text('حفظ')").click(); await expect(ed.get_by_role("status")).to_contain_text("حُفظت")
-        await expect(ed.locator("select[name=class_id] option:checked")).to_have_text("النجوم")       # not snapped back
+        await expect(ed.locator("select[name=morning_class] option:checked")).to_have_text("النجوم")       # not snapped back
         await ed.locator("#f-full_name").fill(f"ليان النجوم {R}"); await ed.locator("button:has-text('حفظ')").click()
         await expect(ed.get_by_role("status")).to_contain_text("حُفظت")
         assert sql(f"SELECT k.name FROM center_children ch JOIN center_classes k ON k.id = ch.class_id WHERE ch.id='{kid_b}'") == "النجوم"

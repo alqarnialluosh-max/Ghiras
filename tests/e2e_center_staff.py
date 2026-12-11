@@ -63,8 +63,21 @@ async def main():
         # ---------- 1) Device 1 (phone, inside the zone): auto-approved; button opens inside the zone; server time recorded
         c1, p1 = await device(b, INSIDE)
         await login(p1, T, tpw); await p1.wait_for_url("**/center")
-        await p1.goto(f"{BASE}/center/me")
+        # the reception screen shows a code that changes every 30 s; the phone's camera app opens /center/me?c=CODE
+        await a.goto(f"{BASE}/center/kiosk")
+        async def code():
+            await a.goto(f"{BASE}/center/kiosk"); el = a.get_by_role("img", name="رمز التحضير")
+            await expect(el).to_have_attribute("data-code", __import__("re").compile(r"^[A-Za-z0-9_-]{16}$"))
+            return await el.get_attribute("data-code")
+        async def me_with_code(pg):
+            await pg.goto(f"{BASE}/center/me?c={await code()}")
+        # without the code the button asks for it (opens the camera); a wrong code is refused by the server
+        await p1.goto(f"{BASE}/center/me?c=AAAAAAAAAAAAAAAA")
         await expect(p1.get_by_text("أنتِ داخل نطاق المركز")).to_be_visible()
+        await p1.get_by_role("button", name="سجّلي حضورك").click()
+        await expect(p1.get_by_role("alert").filter(has_text="شاشة التحضير")).to_be_visible()
+        await me_with_code(p1)
+        await expect(p1.get_by_text("رمز شاشة التحضير جاهز")).to_be_visible()
         btn = p1.get_by_role("button", name="سجّلي حضورك")
         await expect(btn).to_be_enabled(); await btn.click()
         await expect(p1.get_by_role("status").filter(has_text="سُجّل حضورك")).to_be_visible()
@@ -73,40 +86,50 @@ async def main():
         assert sql(f"SELECT count(*) FROM center_staff_devices WHERE user_id='{t_uid}' AND status='approved' AND auto_approved") == "1"
         # the location itself is never stored
         assert sql("SELECT count(*) FROM information_schema.columns WHERE table_name='center_staff_shifts' AND column_name IN ('lat','lng','latitude','longitude')") == "0"
-        await expect(p1.get_by_role("button", name="سجّلي انصرافك")).to_be_visible()
+        await me_with_code(p1)
         await p1.get_by_role("button", name="سجّلي انصرافك").click()
         await expect(p1.get_by_role("alert").filter(has_text="قبل لحظات")).to_be_visible()                     # too soon after check-in
-        sql(f"UPDATE center_staff_shifts SET check_in_at = check_in_at - interval '3 hours' WHERE staff_id='{t_sid}'")
-        await p1.reload(); await p1.get_by_role("button", name="سجّلي انصرافك").click()
-        await expect(p1.get_by_role("status").filter(has_text="سُجّل انصرافك")).to_be_visible()
+        sql(f"SET session_replication_role = replica; UPDATE center_staff_shifts SET check_in_at = check_in_at - interval '3 hours' WHERE staff_id='{t_sid}'")
+        assert sql_fails(f"UPDATE center_staff_shifts SET check_in_at = check_in_at - interval '1 hour' WHERE staff_id='{t_sid}'")   # recorded times are frozen
+        await me_with_code(p1); await p1.get_by_role("button", name="سجّلي انصرافك").click()
+        await expect(p1.get_by_role("status").filter(has_text="انصرفتِ")).to_be_visible()
         assert sql(f"SELECT check_out_at IS NOT NULL FROM center_staff_shifts WHERE staff_id='{t_sid}'") == "t"
-        step("device 1 auto-approved; check-in only inside the zone (distance kept, location not); too-soon check-out refused; check-out recorded")
+        # back later the same day: a second shift is not "late" again
+        sql(f"SET session_replication_role = replica; UPDATE center_staff_shifts SET check_out_at = now() - interval '2 minutes' WHERE staff_id='{t_sid}'")
+        await me_with_code(p1); await p1.get_by_role("button", name="بدء دوام آخر اليوم").click()
+        await p1.get_by_role("button", name="سجّلي حضورك").click()
+        await expect(p1.get_by_role("status").filter(has_text="سُجّل حضورك")).to_be_visible()
+        assert sql(f"SELECT string_agg(late_min::text, ',' ORDER BY check_in_at) FROM center_staff_shifts WHERE staff_id='{t_sid}'").endswith(",0")
+        step("reception code required (wrong code refused); check-in only inside the zone (distance kept, location not); too-soon check-out refused; times frozen; a second shift isn't late again")
 
-        # ---------- 2) Device 2 (laptop, outside): auto-approved, but the button stays closed; a forced click is refused by the server
+        # ---------- 2) Device 2 (laptop, outside): auto-approved, but the button stays closed; a tampered position is refused by the server
         c2, p2 = await device(b, OUTSIDE)
         await login(p2, T, tpw); await p2.wait_for_url("**/center")
-        await p2.goto(f"{BASE}/center/me")
+        await me_with_code(p2)
         await expect(p2.get_by_text("أنتِ خارج نطاق المركز")).to_be_visible()
-        btn2 = p2.get_by_role("button", name="سجّلي حضورك")
+        btn2 = p2.get_by_role("button", name="سجّلي انصرافك")
         await expect(btn2).to_be_disabled()
         # the server checks the position itself: tamper with the request (inside on the phone → outside on the wire)
         await c2.set_geolocation({"latitude": INSIDE["latitude"], "longitude": INSIDE["longitude"], "accuracy": 15})
-        await p2.reload(); await expect(btn2).to_be_enabled()
+        await me_with_code(p2); await expect(btn2).to_be_enabled()
         async def tamper(route):
             req = route.request
             if req.method == "POST" and req.header_value and await req.header_value("next-action"):
                 body = req.post_data or ""
                 await route.continue_(post_data=body.replace(str(INSIDE["latitude"]), str(OUTSIDE["latitude"])))
             else: await route.continue_()
-        await p2.route("**/center/me", tamper)
+        await p2.route("**/center/me**", tamper)
         await btn2.click()
         await expect(p2.get_by_role("alert").filter(has_text="خارج نطاق المركز")).to_be_visible()
-        await p2.unroute("**/center/me")
-        # a vague position is refused too
+        await p2.unroute("**/center/me**")
+        # indoors the GPS may be vague: the reception code is enough, and the shift is marked for review
         await c2.set_geolocation({"latitude": INSIDE["latitude"], "longitude": INSIDE["longitude"], "accuracy": 900})
-        await p2.reload(); await expect(p2.get_by_text("دقة الموقع ضعيفة")).to_be_visible()
-        assert sql(f"SELECT count(*) FROM center_staff_shifts WHERE staff_id='{t_sid}'") == "1"
-        step("device 2 auto-approved; outside the zone the button is closed; a tampered position is refused by the server; a vague GPS fix is refused")
+        sql(f"SET session_replication_role = replica; UPDATE center_staff_shifts SET check_in_at = now() - interval '5 minutes' WHERE staff_id='{t_sid}' AND check_out_at IS NULL")
+        await me_with_code(p2); await expect(p2.get_by_text("دقة الموقع ضعيفة داخل المبنى")).to_be_visible()
+        await p2.get_by_role("button", name="سجّلي انصرافك").click()
+        await expect(p2.get_by_role("status").filter(has_text="انصرفتِ")).to_be_visible()
+        assert "out_gps_weak" in sql(f"SELECT array_to_string(flags, ',') FROM center_staff_shifts WHERE staff_id='{t_sid}' ORDER BY check_in_at DESC LIMIT 1")
+        step("device 2 auto-approved; outside the zone the button is closed; a tampered position is refused; vague GPS + reception code accepted and flagged")
 
         # ---------- 3) Device 3: refused at login → request to the administration; approval lets her in; revoking a device logs it out
         c3, p3 = await device(b, INSIDE)
@@ -150,6 +173,13 @@ async def main():
         # the manager decides the teacher's requests; her own request is for someone else
         m1, pm = await device(b, INSIDE)
         await login(pm, M, mpw); await pm.wait_for_url("**/center")
+        m_sid = sql(f"SELECT id FROM center_staff WHERE user_id=(SELECT id FROM users WHERE email='{M}')")
+        # an evening shift that started yesterday is closed by a check-out after midnight (not a new check-in)
+        yday0 = sql("SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date - 1,'YYYY-MM-DD')")
+        sql(f"INSERT INTO center_staff_shifts (center_id, staff_id, day, check_in_at, source) VALUES ('{cid}', '{m_sid}', '{yday0}', now() - interval '2 hours', 'self')")
+        await me_with_code(pm); await pm.get_by_role("button", name="سجّلي انصرافك").click()
+        await expect(pm.get_by_role("status").filter(has_text="انصرفتِ")).to_be_visible()
+        assert sql(f"SELECT count(*) || '|' || count(*) FILTER (WHERE check_out_at IS NULL) FROM center_staff_shifts WHERE staff_id='{m_sid}'") == "1|0"
         await pm.goto(f"{BASE}/center/me")
         fm = pm.locator("form", has_text="رفع الطلب")
         await fm.locator("input[name=from_day]").fill(tomorrow); await fm.locator("input[name=to_day]").fill(tomorrow)
@@ -165,7 +195,7 @@ async def main():
         assert sql_fails(f"UPDATE center_leave_requests SET status='approved', decided_by=(SELECT id FROM users WHERE email='{M}'), decided_at=now() WHERE id='{m_req}'")
         perm_id = sql(f"SELECT id FROM center_leave_requests WHERE staff_id='{t_sid}' AND kind='permission'")
         mail = json.loads(sql(f"SELECT params FROM email_outbox WHERE dedupe_key='center_leave_decision:{perm_id}'"))
-        assert mail["decision"] == "اعتُمد" and mail["note"] == "بالتوفيق"
+        assert mail["decision"] == "اعتُمد" and "note" not in mail and dec(mail["note_enc"]) == "بالتوفيق"   # the note travels encrypted
         assert sql_fails(f"UPDATE center_leave_requests SET status='rejected' WHERE id='{perm_id}'")              # a decision is final
         await a.goto(f"{BASE}/center/requests")
         await a.get_by_role("article").filter(has_text=f"مديرة الدوام {R}").get_by_role("button", name="رفض").click()
@@ -191,19 +221,26 @@ async def main():
             ev = sql(f"SELECT e.note_enc FROM center_staff_shift_events e JOIN center_staff_shifts s ON s.id = e.shift_id WHERE s.staff_id='{t_sid}' AND e.kind='correction_add'")
             assert dec(ev) == "تعطل جوالها"
         # an open shift (forgotten check-out) closed by the administration; a correction without a reason is refused
-        sql(f"""INSERT INTO center_staff_shifts (center_id, staff_id, day, check_in_at, source) VALUES ('{cid}', '{t_sid}', '{today}', now() - interval '30 minutes', 'self')""")
-        await a.reload()
+        sql(f"SET session_replication_role = replica; UPDATE center_staff_shifts SET check_in_at = now() - interval '26 hours', check_out_at = now() - interval '25 hours' WHERE staff_id='{m_sid}'")
+        sql(f"""INSERT INTO center_staff_shifts (center_id, staff_id, day, check_in_at, source) VALUES ('{cid}', '{m_sid}', '{today}', now() - interval '30 minutes', 'self')""")
+        await a.goto(f"{BASE}/center/timesheet?month={month}&staff={m_sid}")
         trow2 = a.locator("tr", has_text=today)
         await trow2.get_by_role("button", name="تسجيل الانصراف").click(); await expect(a.locator("main [role=alert]")).to_contain_text("سبب التصحيح")
         out_t = sql("SELECT to_char(now() AT TIME ZONE 'Asia/Riyadh' - interval '5 minutes','HH24:MI')")
         fo = a.locator("tr", has_text=today).locator("form", has=a.get_by_role("button", name="تسجيل الانصراف"))
         await fo.locator("input[name=out_time]").fill(out_t); await fo.locator("input[name=reason]").fill("نسيت تسجيل الانصراف")
         await fo.get_by_role("button", name="تسجيل الانصراف").click(); await a.wait_for_url("**done=fixed")
-        assert sql(f"SELECT count(*) FROM center_staff_shifts WHERE staff_id='{t_sid}' AND check_out_at IS NULL AND cancelled_at IS NULL") == "0"
+        assert sql(f"SELECT count(*) FROM center_staff_shifts WHERE staff_id='{m_sid}' AND check_out_at IS NULL AND cancelled_at IS NULL") == "0"
+        # overlapping a recorded shift is refused (hours would count twice)
+        fa = a.locator("tr", has_text=today).locator("details", has_text="إضافة دوام")
+        await fa.locator("summary").click()
+        in_t = sql("SELECT to_char(now() AT TIME ZONE 'Asia/Riyadh' - interval '20 minutes','HH24:MI')")
+        await fa.locator("input[name=in_time]").fill(in_t); await fa.locator("input[name=reason]").fill("تجربة تداخل")
+        await fa.get_by_role("button", name="حفظ").click(); await expect(a.locator("main [role=alert]")).to_contain_text("يتداخل")
         # the manager can't correct her own record
-        await pm.goto(f"{BASE}/center/timesheet?month={month}&staff={sql(f'SELECT id FROM center_staff WHERE user_id=(SELECT id FROM users WHERE email={chr(39)}{M}{chr(39)})')}")
-        mrow = pm.locator("tr", has_text=today)
-        await mrow.get_by_text("إضافة دوام").click(); await mrow.locator("input[name=in_time]").fill("01:00")
+        await pm.goto(f"{BASE}/center/timesheet?month={month}&staff={m_sid}")
+        mrow = pm.locator("tr", has_text=today).locator("details", has_text="إضافة دوام")
+        await mrow.locator("summary").click(); await mrow.locator("input[name=in_time]").fill("01:00")
         await mrow.locator("input[name=reason]").fill("تجربة"); await mrow.get_by_role("button", name="حفظ").click()
         await expect(pm.locator("main [role=alert]")).to_contain_text("لنفسك")
         # payroll export (Excel-ready CSV)

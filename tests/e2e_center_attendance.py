@@ -42,12 +42,15 @@ async def login(b, email, pw, home):
 
 async def main():
     now_min = int(sql("SELECT extract(hour from now() AT TIME ZONE 'Asia/Riyadh')*60 + extract(minute from now() AT TIME ZONE 'Asia/Riyadh')"))
-    if now_min > 22 * 60 + 30:
-        print("(runs before 22:30 Riyadh time; skipping)"); return
+    # the class runs in whichever period is on now: morning 00:00–11:59, evening 12:00–23:58
+    if now_min < 10 or 11 * 60 + 20 <= now_min <= 12 * 60 + 20 or now_min > 23 * 60 + 45:
+        print("(not run within ~20 minutes of noon or midnight Riyadh time — the period would change mid-test)"); raise SystemExit(2)
+    P = "morning" if now_min < 12 * 60 else "evening"
+    SEL, CUT, CUT_EARLY = (("morning_class", "absence_cutoff", "00:01") if P == "morning" else ("evening_class", "evening_cutoff", "12:01"))
     sql("UPDATE centers SET archived_at = now() WHERE archived_at IS NULL")
     admin = sql("SELECT id FROM users WHERE email='admin@ghiras.test'")
     cid = sql(f"""INSERT INTO centers (name, phone, morning_start, morning_end, evening_start, evening_end, absence_cutoff, evening_cutoff, workdays, created_by)
-                  VALUES ('مركز الحضور {R}', '0127000000', '00:00', '23:00', '23:01', '23:58', '23:00', '23:30', '{{0,1,2,3,4,5,6}}', '{admin}') RETURNING id""").splitlines()[0]
+                  VALUES ('مركز الحضور {R}', '0127000000', '00:00', '11:59', '12:00', '23:58', '11:58', '23:57', '{{0,1,2,3,4,5,6}}', '{admin}') RETURNING id""").splitlines()[0]
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         a = await login(b, "admin@ghiras.test", "AdminPass12345", "/admin")
@@ -62,13 +65,13 @@ async def main():
         tpw = await staff(f"معلمة الزهور {R}", f"c3t{R}@test.sa", "center_teacher")
         rpw = await staff(f"استقبال الحضور {R}", f"c3r{R}@test.sa", "reception")
         tid = sql(f"SELECT cs.id FROM center_staff cs JOIN users u ON u.id = cs.user_id WHERE u.email='c3t{R}@test.sa'")
-        klass = sql(f"INSERT INTO center_classes (center_id, name, period, age_from, age_to, teacher_id) VALUES ('{cid}', 'الزهور', 'morning', 2, 7, '{tid}') RETURNING id").splitlines()[0]
+        klass = sql(f"INSERT INTO center_classes (center_id, name, period, age_from, age_to, teacher_id) VALUES ('{cid}', 'الزهور', '{P}', 2, 7, '{tid}') RETURNING id").splitlines()[0]
         async def child(name, guardian, phone, email):
             await a.goto(f"{BASE}/center/children")
             d = a.locator("details", has_text="تسجيل طفل")
             if await d.get_attribute("open") is None: await d.locator("summary").click()
             await d.locator("#f-full_name").fill(name); await d.locator("#f-birth_date").fill("2021-03-03")
-            await d.locator("select[name=gender]").select_option("m"); await d.locator("select[name=class_id]").select_option(label="الزهور")
+            await d.locator("select[name=gender]").select_option("m"); await d.locator(f"select[name={SEL}]").select_option(label="الزهور")
             await d.locator("#f-g_full_name").fill(guardian); await d.locator("#g-rel").fill("الأم"); await d.locator("#f-g_phone").fill(phone)
             if email: await d.locator("#f-g_email").fill(email)
             await d.locator("button:has-text('تسجيل الطفل')").click(); await a.wait_for_url("**done=created")
@@ -148,7 +151,7 @@ async def main():
         step("manual absence (with note) → absence email queued to the guardian; the reply link is stored encrypted")
 
         # ---------- 3) Automatic absence after the cutoff (cron); no email → staff told to call
-        sql(f"UPDATE centers SET absence_cutoff = '00:01' WHERE id='{cid}'")
+        sql(f"UPDATE centers SET {CUT} = '{CUT_EARLY}' WHERE id='{cid}'")
         kn = sql(f"""INSERT INTO center_children (center_id, class_id, full_name, birth_date, gender, created_by)
                      VALUES ('{cid}', '{klass}', 'طفل جديد {R}', '2021-02-02', 'f', '{admin}') RETURNING id""").splitlines()[0]
         cron()
@@ -200,8 +203,9 @@ async def main():
         # ---------- 6) Holiday → no automatic absence; history is append-only
         await a.goto(f"{BASE}/center/attendance")
         today = sql("SELECT to_char(now() AT TIME ZONE 'Asia/Riyadh','YYYY-MM-DD')")
-        await a.fill("input[name=day]", today); await a.fill("input[name=title]", "يوم تجربة")
-        await a.click("button:has-text('إضافة إجازة')"); await a.wait_for_url("**done=holiday_added")
+        hf = a.locator("form", has=a.get_by_role("button", name="إضافة إجازة"))
+        await hf.locator("input[name=day]").fill(today); await hf.locator("input[name=title]").fill("يوم تجربة")
+        await hf.get_by_role("button", name="إضافة إجازة").click(); await a.wait_for_url("**done=holiday_added")
         await expect(a.get_by_text("يوم إجازة")).to_be_visible()
         kd2 = sql(f"""INSERT INTO center_children (center_id, class_id, full_name, birth_date, gender, created_by)
                      VALUES ('{cid}', '{klass}', 'طفل الإجازة {R}', '2021-01-01', 'f', '{admin}') RETURNING id""").splitlines()[0]

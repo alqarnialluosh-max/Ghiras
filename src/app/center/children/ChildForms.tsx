@@ -1,10 +1,10 @@
 "use client";
 import { useActionState } from "react";
-import { addChildAction, addContactAction, saveHealthAction, updateChildAction, withdrawChildAction } from "./actions";
+import { addChildAction, addContactAction, saveHealthAction, updateChildAction, updateContactAction, withdrawChildAction } from "./actions";
 import { Field, FieldErrorText, FormMessage, SubmitButton } from "@/components/forms";
 import type { ActionState } from "@/lib/validation";
 
-type Opt = { id: string; name: string };
+type Opt = { id: string; name: string; period?: string };
 const RELATIONS = ["الأب", "الأم", "الجد", "الجدة", "الأخ", "الأخت", "العم", "العمة", "الخال", "الخالة", "السائق", "أخرى"];
 
 function Select({ name, label, value, state, children }: { name: string; label: string; value?: string; state: ActionState; children: React.ReactNode }) {
@@ -18,7 +18,8 @@ function Select({ name, label, value, state, children }: { name: string; label: 
   );
 }
 
-function ChildFields({ state, classes, v }: { state: ActionState; classes: Opt[]; v?: { full_name: string; birth_date: string; gender: string; class_id: string | null; notes?: string | null } }) {
+type ChildValues = { full_name: string; birth_date: string; gender: string; morning_class: string | null; evening_class: string | null; notes?: string | null };
+function ChildFields({ state, classes, v }: { state: ActionState; classes: Opt[]; v?: ChildValues }) {
   return (
     <div className="grid gap-4 sm:grid-cols-3">
       <Field name="full_name" label="اسم الطفل الكامل" required state={state} defaultValue={v?.full_name} />
@@ -26,9 +27,14 @@ function ChildFields({ state, classes, v }: { state: ActionState; classes: Opt[]
       <Select name="gender" label="الجنس" value={v?.gender} state={state}>
         <option value="" disabled>اختر</option><option value="m">ذكر</option><option value="f">أنثى</option>
       </Select>
-      <Select name="class_id" label="الفصل" value={v?.class_id ?? ""} state={state}>
-        <option value="">بدون فصل الآن</option>
-        {classes.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+      {/* a child attends the morning period, the evening period, or both: one class in each period she attends */}
+      <Select name="morning_class" label="الفترة الصباحية — الفصل" value={v?.morning_class ?? ""} state={state}>
+        <option value="">لا يحضر الفترة الصباحية</option>
+        {classes.filter((k) => k.period !== "evening").map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+      </Select>
+      <Select name="evening_class" label="الفترة المسائية — الفصل" value={v?.evening_class ?? ""} state={state}>
+        <option value="">لا يحضر الفترة المسائية</option>
+        {classes.filter((k) => k.period === "evening").map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
       </Select>
       <Field name="national_id" label="رقم الهوية (اختياري، يُحفظ مشفّراً)" dir="ltr" inputMode="numeric" state={state} />
       <div className="field sm:col-span-3">
@@ -80,7 +86,7 @@ export function AddChildForm({ centerId, classes, today }: { centerId: string; c
   );
 }
 
-export function EditChildForm({ centerId, childId, classes, v }: { centerId: string; childId: string; classes: Opt[]; v: { full_name: string; birth_date: string; gender: string; class_id: string | null; notes: string | null } }) {
+export function EditChildForm({ centerId, childId, classes, v }: { centerId: string; childId: string; classes: Opt[]; v: ChildValues }) {
   const [state, action] = useActionState(updateChildAction, {});
   return (
     <form action={action} className="space-y-4" noValidate>
@@ -171,6 +177,35 @@ export function WithdrawForm({ centerId, childId, today }: { centerId: string; c
         <div className="sm:col-span-2"><Field name="reason" label="السبب" required state={state} /></div>
       </div>
       <SubmitButton className="btn btn-sm bg-bad text-white" pending="...">تسجيل الانسحاب</SubmitButton>
+    </form>
+  );
+}
+
+export function EditContactForm({ centerId, childId, v }: { centerId: string; childId: string;
+  v: { id: string; full_name: string; relation: string; phone: string; email: string | null; is_guardian: boolean; can_pickup: boolean; is_primary: boolean } }) {
+  const [state, action] = useActionState(updateContactAction, {});
+  const val = (n: string, d: string) => state.values?.[n] ?? d;
+  return (
+    <form action={action} className="mt-3 space-y-3" noValidate>
+      <FormMessage state={state} />
+      <input type="hidden" name="center_id" value={centerId} /><input type="hidden" name="child_id" value={childId} />
+      <input type="hidden" name="contact_id" value={v.id} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field name="g_full_name" label="الاسم" required state={state} defaultValue={val("g_full_name", v.full_name)} />
+        <Field name="g_relation" label="صلة القرابة" required state={state} defaultValue={val("g_relation", v.relation)} />
+        <Field name="g_phone" label="الجوال" dir="ltr" inputMode="tel" required state={state} defaultValue={val("g_phone", "0" + v.phone.replace(/^966/, ""))} />
+        <Field name="g_email" label="البريد" type="email" dir="ltr" state={state} defaultValue={val("g_email", v.email ?? "")} />
+      </div>
+      {v.is_primary ? (
+        <><input type="hidden" name="g_is_guardian" value="on" /><input type="hidden" name="g_can_pickup" value="on" />
+          <p className="text-sm text-muted">ولي الأمر الأساسي: يبقى ولي أمر مخوّلاً بالاستلام.</p></>
+      ) : (
+        <div className="flex flex-wrap gap-4 text-sm">
+          <label className="flex items-center gap-2"><input type="checkbox" name="g_is_guardian" className="accent-lav-700" defaultChecked={state.values ? state.values.g_is_guardian === "on" : v.is_guardian} /> ولي أمر</label>
+          <label className="flex items-center gap-2"><input type="checkbox" name="g_can_pickup" className="accent-lav-700" defaultChecked={state.values ? state.values.g_can_pickup === "on" : v.can_pickup} /> مخوّل باستلام الطفل</label>
+        </div>
+      )}
+      <SubmitButton className="btn btn-primary btn-sm" pending="جارٍ الحفظ...">حفظ</SubmitButton>
     </form>
   );
 }

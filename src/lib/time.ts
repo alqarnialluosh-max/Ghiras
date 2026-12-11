@@ -69,3 +69,9 @@ export function dateLabel(d: Date) { return dateFmt.format(d); }
 export function shortDate(d: Date) { return shortDateFmt.format(d); }
 export function dateTimeLabel(d: Date) { return `${dateLabel(d)} — ${timeLabel(d)}`; }
 export function keyLabel(dateKey: string) { return dateLabel(riyadhToUtc(dateKey, 12 * 60)); }
+
+/** "08:05" (24h, Riyadh) — for <input type="time"> values. */
+export function hhmmLabel(d: Date) {
+  const m = riyadhParts(d).minutes;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}

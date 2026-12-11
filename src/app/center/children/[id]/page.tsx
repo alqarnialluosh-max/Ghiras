@@ -3,13 +3,13 @@ import { notFound } from "next/navigation";
 import { Disclosure } from "@/components/Disclosure";
 import { requireCenterPerm } from "@/lib/auth";
 import { currentCenter, listClasses } from "@/lib/center";
-import { ageLabel, childPrivate, getChild, listContacts, readHealth } from "@/lib/center-children";
+import { ageLabel, childPrivate, getChild, listContacts, readHealth, classesLabel } from "@/lib/center-children";
 import { one } from "@/lib/db";
 import { displayPhone } from "@/lib/phone";
 import { canCenter } from "@/lib/permissions";
 import { dateTimeLabel, riyadhDateKey } from "@/lib/time";
 import { braceletAction, contactOpAction, withdrawConsentAction } from "../actions";
-import { AddContactForm, EditChildForm, HealthForm, WithdrawForm } from "../ChildForms";
+import { AddContactForm, EditChildForm, HealthForm, WithdrawForm, EditContactForm } from "../ChildForms";
 
 const DONE: Record<string, [string, string]> = {
   created: ["alert-ok", "سُجّل الطفل. أصدر له سواراً، وأضف بقية الأهل والملف الصحي."],
@@ -55,7 +55,7 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
         <h1 className="text-3xl">{child.full_name}
           {child.left_on && <span className="chip chip-bad ms-3 align-middle text-sm">منسحب منذ {child.left_on}</span>}
         </h1>
-        <p className="mt-1 text-muted">{child.gender === "m" ? "ذكر" : "أنثى"} · {ageLabel(child.birth_date, today)} · {child.class_name ? `${child.class_name}${child.class_archived ? " (فصل مؤرشف)" : ""}` : "بدون فصل"} · مسجّل منذ <span dir="ltr">{child.enrolled_on}</span></p>
+        <p className="mt-1 text-muted">{child.gender === "m" ? "ذكر" : "أنثى"} · {ageLabel(child.birth_date, today)} · {classesLabel(child)} · مسجّل منذ <span dir="ltr">{child.enrolled_on}</span></p>
         {priv?.left_reason && <p className="mt-1 text-sm">سبب الانسحاب: {priv.left_reason}</p>}
       </div>
       {done && DONE[done] && <p role="status" className={`alert ${DONE[done][0]} mb-6`}>{DONE[done][1]}</p>}
@@ -77,6 +77,7 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
                 </p>
                 <p className="mt-1 text-sm"><a href={`tel:+${c.phone}`} dir="ltr" className="text-lav-700 hover:underline">{displayPhone(c.phone)}</a>
                   {c.email && <> · <span dir="ltr">{c.email}</span></>}</p>
+                {manage && <Disclosure summary="تعديل البيانات" className="mt-2 text-sm"><EditContactForm centerId={center.id} childId={child.id} v={c} /></Disclosure>}
                 {manage && !c.is_primary && (
                   <div className="mt-2 flex gap-2">
                     {c.is_guardian && (
@@ -178,9 +179,12 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
             {priv?.national_id && <p className="mt-2 text-sm">رقم الهوية: <span dir="ltr">••••••{priv.national_id.slice(-4)}</span></p>}
             <Disclosure summary="تعديل" className="mt-3">
               <EditChildForm centerId={center.id} childId={child.id}
-                classes={[...classes.map((k) => ({ id: k.id, name: k.name })),
-                  ...(child.class_id && child.class_archived ? [{ id: child.class_id, name: `${child.class_name} (مؤرشف)` }] : [])]}
-                v={{ full_name: child.full_name, birth_date: child.birth_date, gender: child.gender, class_id: child.class_id, notes: priv?.notes ?? null }} />
+                classes={[...classes.map((k) => ({ id: k.id, name: k.name, period: k.period })),
+                  ...(child.class_id && child.class_archived ? [{ id: child.class_id, name: `${child.class_name} (مؤرشف)`, period: child.class_period ?? "morning" }] : [])]}
+                v={{ full_name: child.full_name, birth_date: child.birth_date, gender: child.gender,
+                     morning_class: child.class_period === "morning" ? child.class_id : child.class2_period === "morning" ? child.class2_id : null,
+                     evening_class: child.class_period === "evening" ? child.class_id : child.class2_period === "evening" ? child.class2_id : null,
+                     notes: priv?.notes ?? null }} />
             </Disclosure>
             <div className="mt-4"><WithdrawForm centerId={center.id} childId={child.id} today={today} /></div>
           </section>
