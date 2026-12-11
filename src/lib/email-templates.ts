@@ -211,3 +211,16 @@ Object.assign(TEMPLATES, {
   }),
 });
 Object.assign(TEMPLATE_LABELS, { center_absence: "غياب طفل (للأهل)" });
+Object.assign(TEMPLATES, {
+  center_request: (p: P) => layout({
+    title: `طلب ${p.kind} جديد`,
+    lines: [`رفعت ${p.who} طلب ${p.kind}: ${p.detail}.`, "راجعه واتخذ القرار من صفحة الطلبات في المركز."],
+    cta: { label: "مراجعة الطلبات", href: p.link },
+  }),
+  center_request_decision: (p: P) => layout({
+    title: `${p.kind}: ${p.decision}`,
+    lines: [`أهلاً ${p.name}، ${p.decision} طلبك: ${p.kind}.`, ...(p.note ? [`ملاحظة الإدارة: ${p.note}`] : [])],
+    cta: { label: "فتح غراس", href: p.link },
+  }),
+});
+Object.assign(TEMPLATE_LABELS, { center_request: "طلب موظفة (للإدارة)", center_request_decision: "قرار طلب (للموظفة)" });

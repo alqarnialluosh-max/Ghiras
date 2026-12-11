@@ -13,6 +13,8 @@ import { encrypt, phoneHash, normalizeSaudiPhone } from "@/lib/crypto";
 import { rateLimit } from "@/lib/rate-limit";
 import { checkCv, saveCv } from "@/lib/documents";
 import { ipHash } from "@/lib/request";
+import { deviceGate } from "@/lib/center-staff-time";
+import { isCenterRole } from "@/lib/permissions";
 import {
   fail, fieldErrorsOf, keepValues, loginSchema, parentRegisterSchema, password, safeNext, teacherRegisterSchema, type ActionState,
 } from "@/lib/validation";
@@ -55,7 +57,15 @@ export async function loginAction(_: ActionState, fd: FormData): Promise<ActionS
     return fail("البريد أو كلمة المرور غير صحيحة.", undefined, values);
   }
 
-  await createSession(user.id);
+  // centre staff: only from an approved device (two are approved on first use; any other one is a request to the administration)
+  let deviceId: string | null = null;
+  if (user.role === "staff" && isCenterRole(user.staff_role)) {
+    const name = (await one<{ full_name: string }>(`SELECT full_name FROM users WHERE id = $1`, [user.id]))?.full_name ?? "";
+    const gate = await deviceGate(user.id, name);
+    if (!gate.ok) { await audit("auth.device_refused", "user", user.id, user.id); return fail(gate.message, undefined, values); }
+    deviceId = gate.deviceId;
+  }
+  await createSession(user.id, deviceId);
   await audit("auth.login", "user", user.id, user.id);
   redirect(safeNext(fd.get("next")) ?? homeFor(user.role, user.staff_role));
 }

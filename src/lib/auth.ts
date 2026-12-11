@@ -41,14 +41,15 @@ export async function burnPasswordTime(pw: string) {
   await verifyPassword(dummyHash, pw);
 }
 
-export async function createSession(userId: string) {
+/** deviceId: centre staff sessions are bound to the approved device they were opened on. */
+export async function createSession(userId: string, deviceId: string | null = null) {
   const token = randomToken(32);
   const id = sha256(token);
   const role = (await one<{ role: Role }>(`SELECT role FROM users WHERE id = $1`, [userId]))?.role ?? "parent";
   const expires = new Date(Date.now() + SESSION_DAYS[role] * 86400_000);
   await q(
-    `INSERT INTO auth_sessions (id, user_id, expires_at, ip_hash, user_agent) VALUES ($1,$2,$3,$4,$5)`,
-    [id, userId, expires, await ipHash(), await userAgent()],
+    `INSERT INTO auth_sessions (id, user_id, expires_at, ip_hash, user_agent, device_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+    [id, userId, expires, await ipHash(), await userAgent(), deviceId],
   );
   await q(`UPDATE users SET last_login_at = now(), failed_logins = 0, locked_until = NULL WHERE id = $1`, [userId]);
   const jar = await cookies();
@@ -129,9 +130,12 @@ export async function requireCenterPerm(...any: CenterPermission[]): Promise<Ses
   const user = await requireRole("admin", "staff");
   if (user.role !== "admin" && !isCenterRole(user.staff_role)) redirect("/admin");
   if (user.role !== "admin") {
+    // the employment is active AND this session runs on one of her approved devices
     const active = await one(`SELECT 1 FROM center_staff cs JOIN centers c ON c.id = cs.center_id
-                               WHERE cs.user_id = $1 AND cs.ended_on IS NULL AND c.archived_at IS NULL`, [user.id]);
-    // Ended employment or archived centre: this session is finished (a DB write is allowed here; cookies are not).
+                                JOIN auth_sessions s ON s.id = $2 AND s.user_id = cs.user_id
+                                JOIN center_staff_devices d ON d.id = s.device_id AND d.user_id = cs.user_id AND d.status = 'approved'
+                               WHERE cs.user_id = $1 AND cs.ended_on IS NULL AND c.archived_at IS NULL`, [user.id, user.session_id]);
+    // Ended employment, archived centre or a device no longer approved: this session is finished (a DB write is allowed here; cookies are not).
     if (!active) { await q(`UPDATE auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [user.session_id]); redirect("/login"); }
   }
   if (any.length && !canCenter(user, ...any)) redirect("/center?denied=1");
