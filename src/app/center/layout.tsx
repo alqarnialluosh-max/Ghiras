@@ -8,6 +8,7 @@ export const metadata = { title: "مركز غراس" };
 /** Each item shows only to people holding its permission (the owner sees everything). */
 const NAV: { href: string; label: string; perm?: CenterPermission; any?: CenterPermission[]; ownerOnly?: boolean }[] = [
   { href: "/center", label: "الرئيسية" },
+  { href: "/center/attendance", label: "الحضور", perm: "center.attendance.children" },
   { href: "/center/children", label: "الأطفال", any: ["center.children.all", "center.children.manage", "center.attendance.children", "center.health.alerts"] },
   { href: "/center/staff", label: "الموظفات", perm: "center.staff.view" },
   { href: "/center/classes", label: "الفصول", perm: "center.classes" },

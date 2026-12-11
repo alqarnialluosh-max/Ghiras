@@ -67,12 +67,13 @@ export function CenterForm({ center }: { center: Center | null }) {
         </div>
       </fieldset>
 
-      <div className="grid gap-4 sm:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <TimeField name="morning_start" label="بداية الصباحية" value={v("morning_start", "07:00")} state={state} />
         <TimeField name="morning_end" label="نهاية الصباحية" value={v("morning_end", "11:00")} state={state} />
         <TimeField name="evening_start" label="بداية المسائية" value={v("evening_start", "16:00")} state={state} />
         <TimeField name="evening_end" label="نهاية المسائية" value={v("evening_end", "20:00")} state={state} />
-        <TimeField name="absence_cutoff" label="يُحتسب الغياب بعد" value={v("absence_cutoff", "08:30")} state={state} />
+        <TimeField name="absence_cutoff" label="غياب الصباحية بعد" value={v("absence_cutoff", "08:30")} state={state} />
+        <TimeField name="evening_cutoff" label="غياب المسائية بعد" value={v("evening_cutoff", "16:30")} state={state} />
       </div>
 
       <fieldset>

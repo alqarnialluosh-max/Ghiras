@@ -8,6 +8,7 @@ import { processOverdueRequests } from "@/lib/requests";
 import { autoEscalateTickets } from "@/lib/tickets";
 import { processRenewals } from "@/lib/renewals";
 import { pruneRateLimits } from "@/lib/rate-limit";
+import { runAutoAbsence } from "@/lib/center-attendance";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export async function POST(req: Request) {
   out.tickets = await autoEscalateTickets().catch((e) => ({ error: String(e) }));
   out.renewals = await processRenewals().catch((e) => ({ error: String(e) }));
   out.rateLimitsPruned = await pruneRateLimits().catch((e) => ({ error: String(e) }));
+  out.centerAbsence = await runAutoAbsence().catch((e) => ({ error: String(e) }));
   if (emailConfigured()) out.reminders = await queueReminders().catch((e) => ({ error: String(e) }));
   out.email = await dispatchOutbox(50).catch((e) => ({ error: String(e) }));
   return NextResponse.json(out);

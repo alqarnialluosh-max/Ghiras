@@ -47,3 +47,6 @@ tests/redteam/__pycache__/
 tests/redteam2/*.txt
 tests/redteam2/state*.json
 tests/redteam2/__pycache__/
+tests/redteam3/*.txt
+tests/redteam3/state*.json
+tests/redteam3/__pycache__/

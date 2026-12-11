@@ -196,3 +196,18 @@ Object.assign(TEMPLATES, {
   }),
 });
 Object.assign(TEMPLATE_LABELS, { renewal_due: "تجديد تلقائي (رابط الدفع)", plan_ending: "انتهاء اشتراك قريب" });
+
+// ---------- Centre: absence notice to the guardian (contacts are not site users, so all params are explicit)
+Object.assign(TEMPLATES, {
+  center_absence: (p: P) => layout({
+    title: `غياب ${p.child} اليوم`,
+    lines: [
+      `أهلاً ${p.name}، لم يحضر ${p.child} إلى ${p.center} اليوم (${p.day}).`,
+      "نطمئن على طفلك. اضغط الزر واختر سبب الغياب في أقل من دقيقة، فذلك يساعد المعلمة على متابعته.",
+      "إن كان طفلك في المركز فعلاً أو وصلتك هذه الرسالة بالخطأ، فتواصل معنا مباشرة.",
+    ],
+    cta: { label: "اكتب سبب الغياب", href: p.link },
+    note: "الرابط خاص بك ويصلح لمدة سبعة أيام.",
+  }),
+});
+Object.assign(TEMPLATE_LABELS, { center_absence: "غياب طفل (للأهل)" });

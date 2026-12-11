@@ -180,6 +180,9 @@ export async function withdrawChild(actor: SessionUser, centerId: string, childI
     // a pre-registration that starts in the future is cancelled on its own start date
     const effective = ch.enrolled_on > riyadhDateKey(new Date()) ? ch.enrolled_on : leftOn;
     if (effective < ch.enrolled_on) throw new CenterError(`تاريخ الانسحاب لا يكون قبل تاريخ التسجيل (${ch.enrolled_on}).`);
+    // a child still inside the centre must be handed over first (the bracelet stops working on withdrawal)
+    const inside = await c.query(`SELECT 1 FROM center_attendance WHERE child_id = $1 AND status = 'present' AND check_out_at IS NULL LIMIT 1`, [childId]);
+    if (inside.rows.length) throw new CenterError("الطفل حاضر الآن في المركز. سجّلي انصرافه وتسليمه أولاً، ثم سجّلي الانسحاب.", "inside");
     await c.query(`UPDATE center_children SET left_on = $2, left_reason_enc = $3 WHERE id = $1`, [childId, effective, encrypt(reason)]);
     await c.query(`UPDATE center_bracelets SET revoked_at = now(), revoked_by = $2, revoke_reason_enc = $3
                     WHERE child_id = $1 AND revoked_at IS NULL`, [childId, actor.id, encrypt("انسحاب الطفل")]);

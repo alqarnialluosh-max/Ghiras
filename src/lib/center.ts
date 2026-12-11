@@ -17,7 +17,7 @@ export type Center = {
   id: string; name: string; city: string; address: string | null; phone: string | null;
   lat: string | null; lng: string | null; radius_m: number;
   morning_start: string; morning_end: string; evening_start: string; evening_end: string;
-  absence_cutoff: string; workdays: number[]; created_at: Date;
+  absence_cutoff: string; evening_cutoff: string; workdays: number[]; created_at: Date;
 };
 
 export type StaffRow = {
@@ -28,7 +28,8 @@ export type StaffRow = {
 
 const CENTER_COLS = `id, name, city, address, phone, lat::text, lng::text, radius_m, to_char(morning_start,'HH24:MI') AS morning_start,
   to_char(morning_end,'HH24:MI') AS morning_end, to_char(evening_start,'HH24:MI') AS evening_start,
-  to_char(evening_end,'HH24:MI') AS evening_end, to_char(absence_cutoff,'HH24:MI') AS absence_cutoff, workdays, created_at`;
+  to_char(evening_end,'HH24:MI') AS evening_end, to_char(absence_cutoff,'HH24:MI') AS absence_cutoff,
+  to_char(evening_cutoff,'HH24:MI') AS evening_cutoff, workdays, created_at`;
 
 /** The employment row of a centre employee (null for the owner or an ended employment). */
 export async function myEmployment(userId: string) {
@@ -63,26 +64,26 @@ export async function assertCenterAccess(user: SessionUser, centerId: string) {
 export type CenterInput = {
   name: string; city: string; address: string | null; phone: string | null; lat: number | null; lng: number | null;
   radius_m: number; morning_start: string; morning_end: string; evening_start: string; evening_end: string;
-  absence_cutoff: string; workdays: number[];
+  absence_cutoff: string; evening_cutoff: string; workdays: number[];
 };
 
 export async function saveCenter(actor: SessionUser, id: string | null, d: CenterInput) {
   const vals = [d.name, d.city, d.address, d.phone, d.lat, d.lng, d.radius_m,
-    d.morning_start, d.morning_end, d.evening_start, d.evening_end, d.absence_cutoff, d.workdays];
+    d.morning_start, d.morning_end, d.evening_start, d.evening_end, d.absence_cutoff, d.workdays, d.evening_cutoff];
   return tx(async (c) => {
     if (!id) {
       if (actor.role !== "admin") throw new CenterError("إنشاء المركز للمالك فقط.");
       const { rows } = await c.query<{ id: string }>(
         `INSERT INTO centers (name, city, address, phone, lat, lng, radius_m, morning_start, morning_end, evening_start, evening_end,
-                              absence_cutoff, workdays, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, [...vals, actor.id]);
+                              absence_cutoff, workdays, evening_cutoff, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, [...vals, actor.id]);
       await audit("center.create", "center", rows[0].id, actor.id, { name: d.name }, c);
       return rows[0].id;
     }
     const { rowCount } = await c.query(
       `UPDATE centers SET name=$1, city=$2, address=$3, phone=$4, lat=$5, lng=$6, radius_m=$7, morning_start=$8, morning_end=$9,
-              evening_start=$10, evening_end=$11, absence_cutoff=$12, workdays=$13
-        WHERE id = $14 AND archived_at IS NULL`, [...vals, id]);
+              evening_start=$10, evening_end=$11, absence_cutoff=$12, workdays=$13, evening_cutoff=$14
+        WHERE id = $15 AND archived_at IS NULL`, [...vals, id]);
     if (!rowCount) throw new CenterError("المركز غير موجود.");
     await audit("center.update", "center", id, actor.id, { name: d.name, radius_m: d.radius_m, cutoff: d.absence_cutoff }, c);
     return id;

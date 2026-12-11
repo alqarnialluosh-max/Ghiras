@@ -41,7 +41,7 @@ const centerSchema = z.object({
   lat: optCoord(-90, 90),
   lng: optCoord(-180, 180),
   radius_m: integer("رقم صحيح بالأمتار").pipe(z.number().min(30, "30 متراً على الأقل").max(1000, "1000 متر كحد أقصى")),
-  morning_start: hhmm, morning_end: hhmm, evening_start: hhmm, evening_end: hhmm, absence_cutoff: hhmm,
+  morning_start: hhmm, morning_end: hhmm, evening_start: hhmm, evening_end: hhmm, absence_cutoff: hhmm, evening_cutoff: hhmm,
   workdays: z.array(z.coerce.number().int().min(0).max(6)).min(1, "اختر يوم عمل واحداً على الأقل"),
 }).superRefine((d, ctx) => {
   if ((d.lat === null) !== (d.lng === null)) ctx.addIssue({ code: "custom", path: ["lat"], message: "أدخل خط العرض والطول معاً" });
@@ -50,6 +50,8 @@ const centerSchema = z.object({
   if (toMin(d.morning_end) > toMin(d.evening_start)) ctx.addIssue({ code: "custom", path: ["evening_start"], message: "الفترة المسائية تبدأ بعد نهاية الصباحية" });
   const cut = toMin(d.absence_cutoff);
   if (cut < toMin(d.morning_start) || cut > toMin(d.morning_end)) ctx.addIssue({ code: "custom", path: ["absence_cutoff"], message: "وقت احتساب الغياب يكون داخل الفترة الصباحية" });
+  const ecut = toMin(d.evening_cutoff);
+  if (ecut < toMin(d.evening_start) || ecut > toMin(d.evening_end)) ctx.addIssue({ code: "custom", path: ["evening_cutoff"], message: "يكون داخل الفترة المسائية" });
 });
 
 export async function saveCenterAction(_: ActionState, fd: FormData): Promise<ActionState> {

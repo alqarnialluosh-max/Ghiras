@@ -2,7 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { site } from "@/config/site";
 import { one, pool, q } from "./db";
-import { randomToken, sha256 } from "./crypto";
+import { decrypt, randomToken, sha256 } from "./crypto";
 import { GRADES, SUBJECTS, type Subject } from "./domain";
 import { TEMPLATES, absUrl } from "./email-templates";
 import { dateLabel, timeLabel } from "./time";
@@ -37,7 +37,9 @@ type Delivery = { ok: true; id: string } | { ok: false; error: string; retry: bo
 async function deliver(to: string, template: string, params: Record<string, string>, idempotencyKey: string): Promise<Delivery> {
   const render = TEMPLATES[template];
   if (!render) return { ok: false, error: `unknown template ${template}`, retry: false };
-  const r = render(params);
+  // params ending in _enc are stored encrypted in the (permanent) outbox and opened only here
+  const plain = Object.fromEntries(Object.entries(params).map(([k, v]) => (k.endsWith("_enc") ? [k.slice(0, -4), decrypt(v) ?? ""] : [k, v])));
+  const r = render(plain);
   try {
     const res = await fetch(`${API()}/emails`, {
       method: "POST",

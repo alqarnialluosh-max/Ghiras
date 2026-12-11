@@ -137,4 +137,10 @@ async def main():
         await b.close()
     print("\nALL SALLA CHECKS PASSED")
 
-asyncio.run(main())
+RESTORE = """UPDATE plans SET salla_url = 'https://salla.sa/ghirasedu/payment/p544254289', salla_product_id = '544254289' WHERE code = 'ALL_SUBJECTS';
+UPDATE plans SET salla_url = 'https://salla.sa/ghirasedu/payment/p84178834', salla_product_id = '84178834' WHERE code = 'SINGLE_SUBJECT';
+UPDATE plans SET salla_url = 'https://salla.sa/ghirasedu/payment/p447142854', salla_product_id = '447142854' WHERE code = 'SINGLE_SESSION'"""
+try:
+    asyncio.run(main())
+finally:
+    sql(RESTORE)   # the suite changes the plans' Salla links (mock checkout / product sync); put the real ones back for the other suites
