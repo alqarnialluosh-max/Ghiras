@@ -51,3 +51,4 @@ tests/redteam3/*.txt
 tests/redteam3/state*.json
 tests/redteam3/__pycache__/
 tests/redteam4/
+tests/redteam5/

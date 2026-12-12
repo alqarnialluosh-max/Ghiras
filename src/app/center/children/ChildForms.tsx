@@ -68,12 +68,14 @@ function ContactFields({ state, fixedGuardian }: { state: ActionState; fixedGuar
   );
 }
 
-export function AddChildForm({ centerId, classes, today }: { centerId: string; classes: Opt[]; today: string }) {
-  const [state, action] = useActionState(addChildAction, {});
+/** prefill: from a pre-registration (the family's details, ready to complete with a class and the enrolment date). */
+export function AddChildForm({ centerId, classes, today, prefill }: { centerId: string; classes: Opt[]; today: string; prefill?: Record<string, string> }) {
+  const [state, action] = useActionState(addChildAction, prefill ? { values: prefill } : {});
   return (
     <form action={action} className="space-y-6" noValidate>
       <FormMessage state={state} />
       <input type="hidden" name="center_id" value={centerId} />
+      {prefill?.prereg_id && <input type="hidden" name="prereg_id" value={prefill.prereg_id} />}
       <ChildFields state={state} classes={classes} />
       <Field name="enrolled_on" label="تاريخ التسجيل" type="date" dir="ltr" required state={state} defaultValue={today} />
       <fieldset className="rounded-xl bg-wash p-4">

@@ -4,8 +4,8 @@ import { site } from "@/config/site";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
-  title: { default: `${site.name} | حصص خصوصية فردية أونلاين للابتدائي والمتوسط`, template: `%s | ${site.name}` },
-  description: "حصص خصوصية فردية لابنك أونلاين عبر Google Meet في الرياضيات ولغتي والعلوم، للصفوف من الأول الابتدائي إلى الثالث المتوسط، بإشراف المعلمة غادة القرني.",
+  title: { default: `${site.name} | مركز للأطفال في الطائف وحصص فردية عن بُعد`, template: `%s | ${site.name}` },
+  description: "غِراس: مركز حضوري للأطفال في الطائف (الافتتاح بعد عيد الفطر)، وحصص فردية عن بُعد عبر Google Meet في الرياضيات ولغتي والعلوم للصفوف من الأول الابتدائي إلى الثالث المتوسط، بإشراف المعلمة غادة القرني.",
   openGraph: { locale: "ar_SA", type: "website", siteName: site.name },
 };
 

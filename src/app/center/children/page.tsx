@@ -6,8 +6,9 @@ import { ageLabel, LIST_LIMIT, listChildren, PRINT_LIMIT, classesLabel } from "@
 import { canCenter } from "@/lib/permissions";
 import { riyadhDateKey } from "@/lib/time";
 import { AddChildForm } from "./ChildForms";
+import { getPrereg, openPrereg, PREREG_PERIODS } from "@/lib/center-prereg";
 
-export default async function ChildrenPage({ searchParams }: { searchParams: Promise<{ q?: string; class?: string; left?: string; done?: string }> }) {
+export default async function ChildrenPage({ searchParams }: { searchParams: Promise<{ q?: string; class?: string; left?: string; done?: string; from?: string }> }) {
   const user = await requireCenterPerm();
   const sp = await searchParams;
   const center = await currentCenter(user);
@@ -19,6 +20,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
     listClasses(center.id),
   ]);
   const manage = canCenter(user, "center.children.manage");
+  const pre = manage && sp.from ? await getPrereg(user, sp.from) : null;
   const all = user.role === "admin" || canCenter(user, "center.children.all");
   const today = riyadhDateKey(new Date());
   const withBracelet = children.filter((c) => c.has_bracelet).map((c) => c.id);
@@ -45,8 +47,12 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
       {truncated && <p role="status" className="alert alert-error mb-6">تظهر أول {LIST_LIMIT} نتيجة فقط. ضيّق البحث بالاسم أو الفصل.</p>}
       {manage && !classId && withBracelet.length > PRINT_LIMIT && <p className="mb-6 text-sm text-muted">لطباعة الأسوار اختر فصلاً من القائمة أدناه.</p>}
       {manage && sp.left !== "1" && (
-        <Disclosure summary="تسجيل طفل" initialOpen={false}>
-          <AddChildForm centerId={center.id} classes={classes.map((k) => ({ id: k.id, name: k.name, period: k.period }))} today={today} />
+        <Disclosure summary={pre ? `تسجيل طفل من الطلب المبدئي #${pre.number}` : "تسجيل طفل"} initialOpen={!!pre}>
+          {pre && <p className="mb-4 text-sm text-muted">بيانات الأسرة من التسجيل المبدئي ({PREREG_PERIODS[pre.period]}). اختاري الفصل وأكملي ما ينقص.</p>}
+          <AddChildForm centerId={center.id} classes={classes.map((k) => ({ id: k.id, name: k.name, period: k.period }))} today={today}
+            prefill={pre ? { prereg_id: pre.id, full_name: pre.child_name, birth_date: pre.birth_date, gender: pre.gender, g_full_name: pre.guardian_name,
+              g_relation: "ولي الأمر", g_phone: "0" + (openPrereg(pre.phone_enc) ?? "").replace(/^966/, ""), g_email: pre.email ?? "",
+              notes: openPrereg(pre.notes_enc) ?? "" } : undefined} />
         </Disclosure>
       )}
 

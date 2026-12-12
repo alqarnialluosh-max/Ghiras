@@ -224,3 +224,11 @@ Object.assign(TEMPLATES, {
   }),
 });
 Object.assign(TEMPLATE_LABELS, { center_request: "طلب موظفة (للإدارة)", center_request_decision: "قرار طلب (للموظفة)" });
+Object.assign(TEMPLATES, {
+  center_prereg: (p: P) => layout({
+    title: "تسجيل مبدئي جديد في مركز غِراس",
+    lines: [`سجّلت أسرة اهتمامها بالمركز: ${p.child} (${p.period}).`, "بيانات التواصل في صفحة التسجيلات المبدئية."],
+    cta: { label: "التسجيلات المبدئية", href: p.link },
+  }),
+});
+Object.assign(TEMPLATE_LABELS, { center_prereg: "تسجيل مبدئي (للإدارة)" });

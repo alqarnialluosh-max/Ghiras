@@ -5,6 +5,7 @@ import type { SessionUser } from "./auth";
 import { CenterError, isUuid, myEmployment } from "./center";
 import { riyadhDateKey } from "./time";
 import { decrypt, encrypt, normalizeSaudiPhone, phoneHash, randomToken, sha256 } from "./crypto";
+import { markPreregEnrolled } from "./center-prereg";
 import { one, q, tx } from "./db";
 import { canCenter } from "./permissions";
 
@@ -157,7 +158,7 @@ async function insertContact(c: PoolClient, actor: SessionUser, childId: string,
 }
 
 /** A child always starts with a primary guardian, who receives notices (absence, invoices). */
-export async function addChild(actor: SessionUser, centerId: string, d: ChildInput, guardian: ContactInput) {
+export async function addChild(actor: SessionUser, centerId: string, d: ChildInput, guardian: ContactInput, preregId?: string | null) {
   if (d.enrolled_on < d.birth_date) throw new CenterError("تاريخ التسجيل لا يكون قبل تاريخ الميلاد.");
   return tx(async (c) => {
     await assertClasses(c, actor, centerId, d);
@@ -168,7 +169,8 @@ export async function addChild(actor: SessionUser, centerId: string, d: ChildInp
        d.notes ? encrypt(d.notes) : null, d.enrolled_on, actor.id]);
     const id = rows[0].id;
     await insertContact(c, actor, id, { ...guardian, is_guardian: true }, true);
-    await audit("center.child.create", "center_child", id, actor.id, { center: centerId, class: d.class_id, class2: d.class2_id }, c);
+    await audit("center.child.create", "center_child", id, actor.id, { center: centerId, class: d.class_id, class2: d.class2_id, prereg: preregId ?? null }, c);
+    if (preregId) await markPreregEnrolled(c, actor.id, preregId, id);   // from a pre-registration: linked in the same transaction
     return id;
   });
 }

@@ -128,8 +128,9 @@ function PricingCard({ plan, featured }: { plan: Plan; featured: boolean }) {
 function faqFor(plans: Plan[]) {
   const all = plans.find((p) => p.code === "ALL_SUBJECTS");
   return [
+    { q: "ما الفرق بين مركز غِراس والتعليم عن بُعد؟", a: "مركز غِراس في الطائف مكان يحضر إليه طفلكم: رعاية وأنشطة تنموية صباحاً، وأنشطة مهارات مساءً، للأطفال حتى العاشرة، ويفتتح بعد عيد الفطر بإذن الله. أما التعليم عن بُعد فحصص فردية عبر الإنترنت لطلاب المدارس من الأول الابتدائي إلى الثالث المتوسط، متاحة الآن من أي مكان. ويمكن الجمع بينهما." },
     { q: "هل الحصص فردية أم جماعية؟", a: "جميع حصص غِراس فردية: معلمة واحدة مع ابنك أو ابنتك فقط طوال الساعة، دون أي طلاب آخرين، فيكون الشرح على قدر مستواه وبالسرعة التي تناسبه." },
-    { q: "هل الحصص للبنين والبنات؟", a: "نعم، للبنين والبنات من الصف الأول الابتدائي إلى الثالث المتوسط. وجميع من يدرّسن في غِراس معلمات، والحصص أونلاين من المنزل." },
+    { q: "هل الحصص عن بُعد للبنين والبنات؟", a: "نعم، للبنين والبنات من الصف الأول الابتدائي إلى الثالث المتوسط. وجميع من يدرّسن في غِراس معلمات، والحصص أونلاين من المنزل." },
     ...(all ? [{ q: "كم حصة في باقة كل المواد، وكيف تتوزع؟", a: `${planSessionsLine(all)}. توزعون الحصص على الرياضيات ولغتي والعلوم حسب حاجة ابنكم، فقد تكون أغلبها في مادة واحدة إن كانت هي الأصعب، وتدرّس كل مادة معلمة متخصصة فيها.` }] : []),
     { q: "ماذا يحدث في الحصة الأولى المجانية؟", a: "هي حصة تعرّف وتشخيص: تقيس المعلمة مستوى ابنك في المادة، وتكتب في تقرير الحصة نقاط قوته وما يحتاج إليه، وخطة مقترحة للأسابيع القادمة." },
     { q: "ماذا يصلني بعد الحصة؟", a: "تقرير قصير في صفحة الحصة: ما شُرح، ومستوى الاستيعاب، ونقاط القوة، وما يحتاج إلى دعم، والواجب، وخطة الحصة القادمة." },
@@ -162,7 +163,7 @@ export default async function Home() {
             <h1 className="text-[2.6rem] leading-[1.25] md:text-[3.6rem]">
               نزرع الفهم،
               <br />
-              ونرعاه كل أسبوع.
+              ونرعاه كل يوم.
             </h1>
             <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-lg font-medium text-lav-700 md:text-xl">
               {site.slogan.map((s, i) => (
@@ -174,21 +175,38 @@ export default async function Home() {
               <span className="sr-only">{site.slogan.join("، ")}</span>
             </p>
             <p className="mt-5 max-w-[34rem] text-lg text-muted md:text-xl">
-              حصص فردية خاصة بابنك أو ابنتك: معلمة واحدة لطالب واحد، أونلاين عبر Google Meet في الرياضيات ولغتي والعلوم، للصفوف من الأول الابتدائي إلى الثالث المتوسط. أنتم تختارون الوقت والمعلمة.
+              غِراس طريقان لتعلّم أبنائكم: مركز حضوري للأطفال في الطائف، وحصص فردية عن بُعد لطلاب المدارس أينما كانوا. اختاروا ما يناسبكم.
             </p>
             <div className="mt-9 flex flex-wrap gap-3">
-              <a href="#pricing" className="btn btn-primary">اختر باقتك</a>
-              <a href="#how" className="btn btn-ghost">كيف نعمل</a>
+              <Link href="/taif" className="btn btn-primary">حضورياً في مركز الطائف</Link>
+              <a href="#remote" className="btn btn-sky">عن بُعد من المنزل</a>
             </div>
-            <dl className="mt-10 grid max-w-md grid-cols-3 gap-4 border-t border-line pt-6 text-center md:text-start">
-              <div><dt className="text-sm text-muted">مدة الحصة</dt><dd className="font-display text-xl">ساعة وربع</dd></div>
-              <div><dt className="text-sm text-muted">نوع الحصة</dt><dd className="font-display text-xl">فردية لابنك</dd></div>
-              <div><dt className="text-sm text-muted">الحصة الأولى</dt><dd className="font-display text-xl">مجاناً</dd></div>
-            </dl>
           </div>
           <div className="flex justify-center md:justify-start">
             <Seedling />
           </div>
+        </div>
+      </section>
+
+      {/* ---------- Two ways ---------- */}
+      <section aria-labelledby="choose-way-h" className="wrap pb-16">
+        <h2 id="choose-way-h" className="sr-only">اختاروا طريقة التعلّم</h2>
+        <div className="grid gap-5 md:grid-cols-2">
+          <article className="rounded-[22px] bg-lav-700 p-7 text-white md:p-9">
+            <p className="inline-block rounded-full bg-white/15 px-3 py-1 text-sm">قريباً · الافتتاح بعد عيد الفطر</p>
+            <h3 className="mt-4 text-2xl text-white md:text-3xl">حضورياً في مركز غِراس — الطائف</h3>
+            <p className="mt-3 text-lav-100">رعاية وأنشطة تنموية صباحاً، وأنشطة مهارات مساءً، للأطفال حتى العاشرة. سوار ذكي لكل طفل، وتقارير يومية تتابعونها من المنصة.</p>
+            <Link href="/taif" className="btn mt-7 bg-white text-lav-700 hover:bg-lav-100">تعرّف على المركز وسجّل مبدئياً</Link>
+          </article>
+          <article className="rounded-[22px] border-[1.5px] border-line bg-white p-7 md:p-9">
+            <p className="inline-block rounded-full bg-sky-50 px-3 py-1 text-sm text-sky-700">متاح الآن · من أي مكان</p>
+            <h3 className="mt-4 text-2xl md:text-3xl">عن بُعد من المنزل</h3>
+            <p className="mt-3 text-muted">حصص فردية عبر Google Meet في الرياضيات ولغتي والعلوم، من الأول الابتدائي إلى الثالث المتوسط. معلمة واحدة لطالب واحد، والحصة الأولى مجاناً.</p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <a href="#pricing" className="btn btn-primary">اختر باقتك</a>
+              <a href="#how" className="btn btn-ghost">كيف نعمل</a>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -210,8 +228,15 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* ---------- Tracks ---------- */}
+      {/* ---------- Remote learning ---------- */}
+      <div id="remote" className="scroll-mt-24" />
       <section id="tracks" aria-labelledby="tracks-h" className="wrap scroll-mt-24 py-20">
+        <p className="mb-3 inline-block rounded-full bg-sky-50 px-3 py-1 text-sm text-sky-700">التعليم عن بُعد</p>
+        <dl className="mb-10 grid max-w-md grid-cols-3 gap-4 border-b border-line pb-6 text-center md:text-start">
+          <div><dt className="text-sm text-muted">مدة الحصة</dt><dd className="font-display text-xl">ساعة وربع</dd></div>
+          <div><dt className="text-sm text-muted">نوع الحصة</dt><dd className="font-display text-xl">فردية لابنك</dd></div>
+          <div><dt className="text-sm text-muted">الحصة الأولى</dt><dd className="font-display text-xl">مجاناً</dd></div>
+        </dl>
         <h2 id="tracks-h" className="max-w-xl text-3xl md:text-4xl">ثلاث مسارات، حسب احتياج ابنك</h2>
         <p className="mt-3 max-w-xl text-muted">كل الحصص فردية لابنك. تختارون المسار عند الاشتراك، وتبني المعلمة الحصص عليه حسب مستواه.</p>
         <div className="mt-12 grid gap-x-10 gap-y-12 md:grid-cols-3">

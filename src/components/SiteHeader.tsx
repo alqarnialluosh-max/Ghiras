@@ -9,8 +9,8 @@ export async function SiteHeader() {
       <div className="wrap flex h-[72px] items-center justify-between gap-4">
         <Logo height={46} />
         <nav aria-label="التنقل الرئيسي" className="hidden items-center gap-7 text-[.97rem] md:flex">
-          <Link href="/#tracks" className="hover:text-lav-700">المسارات</Link>
-          <Link href="/#how" className="hover:text-lav-700">طريقة الحجز</Link>
+          <Link href="/taif" className="hover:text-lav-700">مركز الطائف</Link>
+          <Link href="/#remote" className="hover:text-lav-700">التعليم عن بُعد</Link>
           <Link href="/#pricing" className="hover:text-lav-700">الباقات</Link>
           <Link href="/#faq" className="hover:text-lav-700">الأسئلة الشائعة</Link>
           <Link href="/teachers/join" className="hover:text-lav-700">انضمي كمعلمة</Link>

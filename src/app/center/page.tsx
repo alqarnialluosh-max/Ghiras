@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireCenterPerm } from "@/lib/auth";
 import { currentCenter, levelLabel, listClasses, listStaff, myEmployment } from "@/lib/center";
 import { canCenter, centerPermissionsOf, CENTER_PERMISSIONS } from "@/lib/permissions";
+import { preregCounts } from "@/lib/center-prereg";
 
 const SHIFT: Record<string, string> = { morning: "الفترة الصباحية", evening: "الفترة المسائية", both: "الفترتان" };
 
@@ -27,9 +28,10 @@ export default async function CenterHome({ searchParams }: { searchParams: Promi
   }
 
   const emp = user.role === "admin" ? null : await myEmployment(user.id);
-  const [staff, classes] = await Promise.all([
+  const [staff, classes, prereg] = await Promise.all([
     canCenter(user, "center.staff.view") ? listStaff(center.id) : Promise.resolve(null),
     listClasses(center.id),
+    canCenter(user, "center.children.manage") ? preregCounts() : Promise.resolve(null),
   ]);
   const mine = centerPermissionsOf(user);
 
@@ -51,6 +53,11 @@ export default async function CenterHome({ searchParams }: { searchParams: Promi
         </section>
       )}
 
+      {prereg && prereg.new > 0 && (
+        <Link href="/center/registrations?status=new" className="alert alert-ok mb-6 block">
+          {prereg.new === 1 ? "تسجيل مبدئي جديد" : `${prereg.new} تسجيلات مبدئية جديدة`} من صفحة المركز في الموقع — تواصلي مع الأسر.
+        </Link>
+      )}
       {canCenter(user, "center.view") && <div className="grid gap-4 sm:grid-cols-3">
         {staff && (
           <Link href="/center/staff" className="panel p-5 hover:border-lav-300">

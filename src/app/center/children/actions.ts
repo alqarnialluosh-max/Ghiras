@@ -78,7 +78,10 @@ export async function addChildAction(_: ActionState, fd: FormData): Promise<Acti
   let id: string;
   try {
     const centerId = await centerOf(actor, fd);
-    id = await addChild(actor, centerId, { ...d, ...classesOf(d) }, { ...contactOf(d, fd), is_guardian: true, can_pickup: true });
+    const raw = fd.get("prereg_id");
+    const prereg = raw ? uuid.safeParse(raw) : null;
+    if (prereg && !prereg.success) throw new CenterError("الطلب المبدئي غير صالح. افتحي التسجيل من صفحة التسجيلات المبدئية.");
+    id = await addChild(actor, centerId, { ...d, ...classesOf(d) }, { ...contactOf(d, fd), is_guardian: true, can_pickup: true }, prereg ? prereg.data! : null);
   } catch (e) { return handle(e, values); }
   revalidatePath("/center/children");
   redirect(`/center/children/${id}?done=created`);
