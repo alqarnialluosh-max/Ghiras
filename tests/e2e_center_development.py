@@ -87,39 +87,41 @@ async def main():
         t = await (await b.new_context(viewport={"width": 1280, "height": 900})).new_page()
         await t.goto(f"{BASE}/login"); await t.fill("#f-email", f"d5t{R}@test.sa"); await t.fill("#f-password", tpw)
         await t.click("button[type=submit]"); await t.wait_for_url("**/center")
-        await expect(t.get_by_role("link", name="التقرير اليومي")).to_be_visible()
+        await expect(t.get_by_role("link", name="التقرير الأسبوعي")).to_be_visible()
         await expect(t.get_by_role("link", name="دليل المهارات")).to_have_count(0)
-        await t.goto(f"{BASE}/center/daily")
+        await t.goto(f"{BASE}/center/daily"); await t.wait_for_url("**/center/weekly")          # old link → the weekly sheet
         card = t.get_by_role("article", name=f"ريم العتيبي{R}")
         await expect(card).to_be_visible(); await expect(t.get_by_role("article", name=f"سارة القحطاني{R}")).to_have_count(0)
-        await card.locator("label", has_text="سعيد").click(); await card.locator("label", has_text="أكل وجبته كاملة").click()
-        await card.locator("input[name=activities]").fill("نشاط الحروف ورسم"); await card.locator("textarea[name=note]").fill("شاركت صديقاتها بلطف")
-        await card.get_by_role("button", name="حفظ التقرير").click(); await t.wait_for_url("**done=daily_saved**")
+        await card.locator("label", has_text="سعيد").click(); await card.locator("label", has_text="يأكل جيداً").click()
+        await card.locator("textarea[name=activities]").fill("حرف الباء والعدّ حتى عشرة"); await card.locator("textarea[name=note]").fill("شاركت صديقاتها بلطف")
+        await card.get_by_role("button", name="حفظ التقرير").click(); await t.wait_for_url("**done=weekly_saved**")
         card = t.get_by_role("article", name=f"ريم العتيبي{R}")
         await expect(card.get_by_role("button", name="تحديث التقرير")).to_be_visible()
         await card.locator("label", has_text="متعب").click(); await card.get_by_role("button", name="تحديث التقرير").click()
-        await t.wait_for_url("**done=daily_saved**")
+        await t.wait_for_url("**done=weekly_saved**")
         await expect(t.get_by_role("article", name=f"ريم العتيبي{R}").get_by_text("2 نسخ محفوظة")).to_be_visible()
-        assert sql(f"SELECT count(*) FROM center_daily_reports WHERE child_id='{kid}'") == "2"
-        enc = sql(f"SELECT note_enc FROM center_daily_reports WHERE child_id='{kid}' ORDER BY id DESC LIMIT 1")
+        assert sql(f"SELECT count(*) FROM center_weekly_reports WHERE child_id='{kid}'") == "2"
+        enc = sql(f"SELECT note_enc FROM center_weekly_reports WHERE child_id='{kid}' ORDER BY id DESC LIMIT 1")
         assert "شاركت" not in enc and dec(enc) == "شاركت صديقاتها بلطف"
-        assert sql_fails(f"DELETE FROM center_daily_reports WHERE child_id='{kid}'") and sql_fails(f"UPDATE center_daily_reports SET mood='calm' WHERE child_id='{kid}'")
-        step("daily sheet shows only her class; report saved then updated (2 versions kept, note encrypted, no delete/update)")
+        assert sql_fails(f"DELETE FROM center_weekly_reports WHERE child_id='{kid}'") and sql_fails(f"UPDATE center_weekly_reports SET mood='calm' WHERE child_id='{kid}'")
+        step("weekly sheet (old daily link redirects) shows only her class; report saved then updated (2 versions kept, note encrypted, no delete/update)")
 
         # ---------- 3) tampering: another class's child, a day too far back, a made-up mood
         async def tamper(**kv):
-            await t.goto(f"{BASE}/center/daily")
+            await t.goto(f"{BASE}/center/weekly")
             c = t.get_by_role("article", name=f"ريم العتيبي{R}")
             for k, v in kv.items():
                 await c.locator(f"input[name={k}]").first.evaluate("(e, v) => { e.type = 'text'; e.value = v; }", v)
             await c.get_by_role("button", name="تحديث التقرير").click(); await t.wait_for_url("**done=err**")
             return await t.locator("main [role=alert]").inner_text()
         assert "ليس ضمن صلاحياتك" in await tamper(child_id=other)
-        old = sql("SELECT to_char((now() AT TIME ZONE 'Asia/Riyadh')::date - 5,'YYYY-MM-DD')")
-        assert "ويومين قبله" in await tamper(day=old)
+        sun = "(now() AT TIME ZONE 'Asia/Riyadh')::date - extract(dow FROM (now() AT TIME ZONE 'Asia/Riyadh')::date)::int"
+        assert "لهذا الأسبوع والأسبوع الماضي" in await tamper(week=sql(f"SELECT to_char({sun} - 14,'YYYY-MM-DD')"))
+        assert "لأسبوع لم يأتِ" in await tamper(week=sql(f"SELECT to_char({sun} + 7,'YYYY-MM-DD')"))
+        assert "الأسبوع غير صحيح" in await tamper(week=sql(f"SELECT to_char({sun} + 1,'YYYY-MM-DD')"))
         assert "اختيار غير صحيح" in await tamper(mood="angry")
         assert "ليس ضمن صلاحياتك" in await tamper(child_id="00000000-0000-4000-8000-000000000000")
-        assert sql(f"SELECT count(*) FROM center_daily_reports WHERE child_id IN ('{kid}','{other}')") == "2"
+        assert sql(f"SELECT count(*) FROM center_weekly_reports WHERE child_id IN ('{kid}','{other}')") == "2"
         # another class's growth page: not found
         r = await t.goto(f"{BASE}/center/children/{other}/growth"); assert r.status == 404
         r = await t.goto(f"{BASE}/center/development/guide"); await expect(t.get_by_text("دليل المهارات — منهج")).to_have_count(0)
@@ -145,8 +147,8 @@ async def main():
         # ---------- 5) monthly report: teacher writes → ready; she can't publish; the administration publishes (a finished month)
         y, mo = int(month[:4]), int(month[5:]); prev = f"{y - (mo == 1)}-{(12 if mo == 1 else mo - 1):02d}"
         tuid = sql(f"SELECT id FROM users WHERE email='d5t{R}@test.sa'")
-        note_enc = sql(f"SELECT note_enc FROM center_daily_reports WHERE child_id='{kid}' ORDER BY id DESC LIMIT 1")
-        sql(f"INSERT INTO center_daily_reports (center_id, child_id, day, mood, note_enc, by_user) VALUES ('{cid}','{kid}','{prev}-15','happy','{note_enc}','{tuid}')")
+        note_enc = sql(f"SELECT note_enc FROM center_weekly_reports WHERE child_id='{kid}' ORDER BY id DESC LIMIT 1")
+        sql(f"INSERT INTO center_weekly_reports (center_id, child_id, week_start, mood, note_enc, by_user) VALUES ('{cid}','{kid}',('{prev}-15'::date - extract(dow FROM '{prev}-15'::date)::int),'happy','{note_enc}','{tuid}')")
         skid = sql(f"SELECT id FROM center_skills WHERE center_id='{cid}' AND name='يعدّ حتى عشرة'")
         sql(f"INSERT INTO center_skill_assessments (center_id, child_id, skill_id, level, assessed_on, by_user) VALUES ('{cid}','{kid}','{skid}',1,'{prev}-02','{tuid}'),('{cid}','{kid}','{skid}',2,'{prev}-20','{tuid}')")
         await t.goto(f"{BASE}/center/children/{kid}/growth?month={prev}")

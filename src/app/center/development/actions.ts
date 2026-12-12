@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireCenterPerm } from "@/lib/auth";
 import { CenterError, currentCenter } from "@/lib/center";
-import { assessSkill, publishMonthly, reissueLink, resendLink, retireSkill, revokeLink, saveDaily, saveDomain, saveMonthly, saveSkill, showLink } from "@/lib/center-development";
+import { assessSkill, publishMonthly, reissueLink, resendLink, retireSkill, revokeLink, saveWeekly, saveDomain, saveMonthly, saveSkill, showLink } from "@/lib/center-development";
 import { cleanText, optClean, optLines, realDate } from "@/lib/center-validation";
 import { kickOutbox } from "@/lib/email";
 
@@ -45,15 +45,14 @@ async function run(fd: FormData, ok: string, fn: (center: NonNullable<Awaited<Re
 }
 const opt = (v: FormDataEntryValue | null) => (v ? String(v) : null);
 
-export async function dailyAction(fd: FormData) {
+export async function weeklyAction(fd: FormData) {
   const user = await requireCenterPerm("center.development");
-  return run(fd, "daily_saved", async (center) => {
-    const day = realDate("x").safeParse(fd.get("day")); const child = z.string().uuid().safeParse(fd.get("child_id"));
-    const act = optClean(500).safeParse(fd.get("activities") ?? ""); const note = optLines(500).safeParse(fd.get("note") ?? "");
-    if (!day.success || !child.success) throw new CenterError("طلب غير صالح.");
+  return run(fd, "weekly_saved", async (center) => {
+    const week = realDate("x").safeParse(fd.get("week")); const child = z.string().uuid().safeParse(fd.get("child_id"));
+    const act = optLines(500).safeParse(fd.get("activities") ?? ""); const note = optLines(500).safeParse(fd.get("note") ?? "");
+    if (!week.success || !child.success) throw new CenterError("طلب غير صالح.");
     if (!act.success || !note.success) throw new CenterError("النص طويل جداً (500 حرف كحد أقصى).");
-    await saveDaily(user, center, child.data, day.data, { mood: opt(fd.get("mood")), meals: opt(fd.get("meals")), rest: opt(fd.get("rest")),
-      activities: act.data, note: note.data });
+    await saveWeekly(user, center, child.data, week.data, { mood: opt(fd.get("mood")), meals: opt(fd.get("meals")), activities: act.data, note: note.data });
   }, "center.development");
 }
 

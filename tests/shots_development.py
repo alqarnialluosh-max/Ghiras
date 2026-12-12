@@ -20,7 +20,7 @@ async def main():
         a = await (await b.new_context(viewport={"width": 1366, "height": 900})).new_page()
         await a.goto(f"{BASE}/login"); await a.fill("#f-email", "admin@ghiras.test"); await a.fill("#f-password", "AdminPass12345")
         await a.click("button[type=submit]"); await a.wait_for_url("**/admin")
-        await a.goto(f"{BASE}/center/daily"); await a.screenshot(path=f"{OUT}/30_daily_sheet.png", full_page=True)
+        await a.goto(f"{BASE}/center/weekly"); await a.screenshot(path=f"{OUT}/30_weekly_sheet.png", full_page=True)
         await a.goto(f"{BASE}/center/children/{kid}/growth"); await a.screenshot(path=f"{OUT}/31_child_growth.png", full_page=True)
         await a.goto(f"{BASE}/center/monthly"); await a.screenshot(path=f"{OUT}/32_monthly_list.png", full_page=True)
         await a.goto(f"{BASE}/center/development/guide"); await a.screenshot(path=f"{OUT}/33_skills_guide.png", full_page=False)

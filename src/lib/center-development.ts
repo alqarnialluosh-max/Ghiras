@@ -9,7 +9,7 @@ import { one, q, tx } from "./db";
 import { enqueue } from "./email";
 import { absUrl } from "./email-templates";
 import { canCenter } from "./permissions";
-import { addDaysKey, riyadhDateKey } from "./time";
+import { addDaysKey, keyLabel, riyadhDateKey } from "./time";
 
 // ------------------------------------------------------------------ the Ghiras skills guide
 
@@ -25,7 +25,8 @@ const DEFAULT_GUIDE: [string, [string, number, number][]][] = [
 
 export const LEVELS: Record<number, string> = { 1: "بدأ", 2: "يتقدّم", 3: "متمكّن", 4: "متميّز" };
 export const MOODS: Record<string, string> = { happy: "سعيد", calm: "هادئ", tired: "متعب", upset: "منزعج" };
-export const MEALS: Record<string, string> = { all: "أكل وجبته كاملة", some: "أكل بعضها", none: "لم يأكل" };
+export const MEALS: Record<string, string> = { all: "يأكل جيداً", some: "يأكل بعض وجبته", none: "يأكل قليلاً" };
+/** Older daily reports only (the weekly report doesn't ask about rest). */
 export const RESTS: Record<string, string> = { slept: "نام", rested: "ارتاح", none: "لم يرتح" };
 
 /** The centre's guide (filled with the default guide the first time). */
@@ -143,42 +144,49 @@ export async function assessSkill(actor: SessionUser, center: Center, childId: s
   });
 }
 
-// ------------------------------------------------------------------ daily reports
+// ------------------------------------------------------------------ weekly reports (Sunday–Thursday)
 
-export type DailyInput = { mood: string | null; meals: string | null; rest: string | null; activities: string | null; note: string | null };
-export type DailyRow = { child_id: string; day: string; mood: string | null; meals: string | null; rest: string | null; activities: string | null;
+export type WeeklyInput = { mood: string | null; meals: string | null; activities: string | null; note: string | null };
+export type WeeklyRow = { child_id: string; week: string; mood: string | null; meals: string | null; rest: string | null; activities: string | null;
   note_enc: string | null; by_name: string; created_at: Date; versions: number };
 
-/** The teacher may write today's report and fix it for two more days; the administration up to 30 days back. Every save is kept. */
-export async function saveDaily(actor: SessionUser, center: Center, childId: string, day: string, d: DailyInput) {
+/** The Sunday a date's week starts on (the centre's week is Sunday–Thursday). */
+export function weekOf(dateKey: string) {
+  return addDaysKey(dateKey, -new Date(`${dateKey}T12:00:00Z`).getUTCDay());
+}
+export const thisWeek = () => weekOf(riyadhDateKey(new Date()));
+/** How far back a report can be written: the teacher this week and last week; the administration eight weeks. */
+export function earliestWeek(actor: SessionUser) { return addDaysKey(thisWeek(), isAdministration(actor) ? -7 * 8 : -7); }
+export function weekLabel(week: string) { return `أسبوع ${keyLabel(week)}`; }
+
+/** One report per child per week; every save is a new version (the latest shows). */
+export async function saveWeekly(actor: SessionUser, center: Center, childId: string, week: string, d: WeeklyInput) {
   const child = await writableChild(actor, center.id, childId);
-  const today = riyadhDateKey(new Date());
-  const earliest = addDaysKey(today, isAdministration(actor) ? -30 : -2);
-  if (day > today) throw new CenterError("لا يُكتب تقرير ليوم لم يأتِ.");
-  if (day < earliest) throw new CenterError(isAdministration(actor) ? "التقرير خلال 30 يوماً." : "تُكتب التقارير اليومية لليوم ويومين قبله.");
-  if (day < child.enrolled_on) throw new CenterError("اليوم قبل تسجيل الطفل.");
-  if ((d.mood && !Object.hasOwn(MOODS, d.mood)) || (d.meals && !Object.hasOwn(MEALS, d.meals)) || (d.rest && !Object.hasOwn(RESTS, d.rest)))
-    throw new CenterError("اختيار غير صحيح.");
-  if (!d.mood && !d.meals && !d.rest && !d.activities && !d.note) throw new CenterError("اكتبي شيئاً في التقرير.");
-  await q(`INSERT INTO center_daily_reports (center_id, child_id, day, mood, meals, rest, activities, note_enc, by_user) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [center.id, childId, day, d.mood, d.meals, d.rest, d.activities, d.note ? encrypt(d.note) : null, actor.id]);
+  if (weekOf(week) !== week) throw new CenterError("الأسبوع غير صحيح.");
+  if (week > thisWeek()) throw new CenterError("لا يُكتب تقرير لأسبوع لم يأتِ.");
+  if (week < earliestWeek(actor)) throw new CenterError(isAdministration(actor) ? "التقرير خلال ثمانية أسابيع." : "يُكتب التقرير لهذا الأسبوع والأسبوع الماضي.");
+  if (addDaysKey(week, 6) < child.enrolled_on) throw new CenterError("الأسبوع قبل تسجيل الطفل.");
+  if ((d.mood && !Object.hasOwn(MOODS, d.mood)) || (d.meals && !Object.hasOwn(MEALS, d.meals))) throw new CenterError("اختيار غير صحيح.");
+  if (!d.mood && !d.meals && !d.activities && !d.note) throw new CenterError("اكتبي شيئاً في التقرير.");
+  await q(`INSERT INTO center_weekly_reports (center_id, child_id, week_start, mood, meals, activities, note_enc, by_user) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [center.id, childId, week, d.mood, d.meals, d.activities, d.note ? encrypt(d.note) : null, actor.id]);
 }
 
-const DAILY_COLS = `DISTINCT ON (r.child_id, r.day) r.child_id, to_char(r.day,'YYYY-MM-DD') AS day, r.mood, r.meals, r.rest, r.activities, r.note_enc,
-  u.full_name AS by_name, r.created_at, (count(*) OVER (PARTITION BY r.child_id, r.day))::int AS versions`;
+const WEEKLY_COLS = `DISTINCT ON (r.child_id, r.week_start) r.child_id, to_char(r.week_start,'YYYY-MM-DD') AS week, r.mood, r.meals, r.rest, r.activities, r.note_enc,
+  u.full_name AS by_name, r.created_at, (count(*) OVER (PARTITION BY r.child_id, r.week_start))::int AS versions`;
 
-export async function dailyHistory(actor: SessionUser, centerId: string, childId: string, days = 30) {
+export async function weeklyHistory(actor: SessionUser, centerId: string, childId: string, weeks = 8) {
   if (!(await getChild(actor, centerId, childId))) return [];
-  return q<DailyRow>(
-    `SELECT ${DAILY_COLS} FROM center_daily_reports r JOIN users u ON u.id = r.by_user
-      WHERE r.child_id = $1 AND r.day >= $2 ORDER BY r.child_id, r.day DESC, r.id DESC`, [childId, addDaysKey(riyadhDateKey(new Date()), -days)]);
+  return q<WeeklyRow>(
+    `SELECT ${WEEKLY_COLS} FROM center_weekly_reports r JOIN users u ON u.id = r.by_user
+      WHERE r.child_id = $1 AND r.week_start >= $2 ORDER BY r.child_id, r.week_start DESC, r.id DESC`, [childId, addDaysKey(thisWeek(), -7 * weeks)]);
 }
 
-/** The class sheet for a day: her children (or all, for the administration), whether they came, and their report so far. */
-export async function classDay(actor: SessionUser, center: Center, day: string, classId?: string) {
+/** The class sheet for a week: her children (or all, for the administration), days present that week, and their report so far. */
+export async function classWeek(actor: SessionUser, center: Center, week: string, classId?: string) {
   if (!canCenter(actor, "center.development")) return [];
   const all = actor.role === "admin" || canCenter(actor, "center.children.all");
-  const params: unknown[] = [center.id, day];
+  const params: unknown[] = [center.id, week, addDaysKey(week, 6)];
   let scope = "";
   if (!all) {
     const emp = await myEmployment(actor.id);
@@ -186,17 +194,17 @@ export async function classDay(actor: SessionUser, center: Center, day: string, 
     params.push(emp.id); scope = `AND cc.teacher_id = $${params.length}`;
   }
   if (classId && isUuid(classId)) { params.push(classId); scope += ` AND cc.class_id = $${params.length}`; }
-  const kids = await q<{ child_id: string; full_name: string; class_name: string; present: boolean | null }>(
+  const kids = await q<{ child_id: string; full_name: string; class_name: string; days_present: number }>(
     `SELECT DISTINCT ON (ch.full_name, ch.id) ch.id AS child_id, ch.full_name, k.name AS class_name,
-            (SELECT bool_or(a.status = 'present') FROM center_attendance a WHERE a.child_id = ch.id AND a.day = $2) AS present
+            (SELECT count(DISTINCT a.day) FROM center_attendance a WHERE a.child_id = ch.id AND a.day BETWEEN $2 AND $3 AND a.status = 'present')::int AS days_present
        FROM center_children ch JOIN center_child_classes cc ON cc.child_id = ch.id AND cc.archived_at IS NULL
        JOIN center_classes k ON k.id = cc.class_id
-      WHERE ch.center_id = $1 AND ch.left_on IS NULL AND ch.enrolled_on <= $2 ${scope}
+      WHERE ch.center_id = $1 AND ch.left_on IS NULL AND ch.enrolled_on <= $3 ${scope}
       ORDER BY ch.full_name, ch.id, (k.period = 'evening')`, params);
   if (!kids.length) return [];
-  const reports = await q<DailyRow>(
-    `SELECT ${DAILY_COLS} FROM center_daily_reports r JOIN users u ON u.id = r.by_user
-      WHERE r.child_id = ANY($1) AND r.day = $2 ORDER BY r.child_id, r.day, r.id DESC`, [kids.map((k) => k.child_id), day]);
+  const reports = await q<WeeklyRow>(
+    `SELECT ${WEEKLY_COLS} FROM center_weekly_reports r JOIN users u ON u.id = r.by_user
+      WHERE r.child_id = ANY($1) AND r.week_start = $2 ORDER BY r.child_id, r.week_start, r.id DESC`, [kids.map((k) => k.child_id), week]);
   const by = new Map(reports.map((r) => [r.child_id, r]));
   return kids.map((k) => ({ ...k, report: by.get(k.child_id) ?? null }));
 }
@@ -212,8 +220,8 @@ function monthEnd(month: string) {
 export type MonthSummary = {
   attendance: { present: number; absent: number; late: number };
   skills: { domain: string; name: string; level: number; before: number | null }[];
-  days_reported: number;
-  notes: { day: string; note_enc: string }[];
+  days_reported: number;                         // weeks with a report (name kept for published snapshots)
+  notes: { day: string; note_enc: string }[];    // day = the week's Sunday
 };
 
 /** What the month looked like: attendance, the skills assessed this month (with the level before), the teacher's notes to the family. */
@@ -236,8 +244,8 @@ export async function monthSummary(centerId: string, childId: string, month: str
          JOIN center_skills s ON s.id = m.skill_id JOIN center_skill_domains d ON d.id = s.domain_id
         ORDER BY d.sort, s.sort`, [childId, from, to]),
     q<{ day: string; note_enc: string | null }>(
-      `SELECT DISTINCT ON (day) to_char(day,'YYYY-MM-DD') AS day, note_enc FROM center_daily_reports
-        WHERE child_id = $1 AND day BETWEEN $2 AND $3 ORDER BY day, id DESC`, [childId, from, to]),
+      `SELECT DISTINCT ON (week_start) to_char(week_start,'YYYY-MM-DD') AS day, note_enc FROM center_weekly_reports
+        WHERE child_id = $1 AND week_start BETWEEN $2 AND $3 ORDER BY week_start, id DESC`, [childId, from, to]),
   ]);
   return { attendance: att ?? { present: 0, absent: 0, late: 0 }, skills, days_reported: daily.length,
     notes: daily.filter((d): d is { day: string; note_enc: string } => !!d.note_enc) };

@@ -13,7 +13,7 @@ const NAV: { href: string; label: string; perm?: CenterPermission; any?: CenterP
   { href: "/center/kiosk", label: "شاشة التحضير", any: ["center.attendance.children", "center.attendance.staff"] },
   { href: "/center/registrations", label: "التسجيلات المبدئية", perm: "center.children.manage" },
   { href: "/center/children", label: "الأطفال", any: ["center.children.all", "center.children.manage", "center.attendance.children", "center.health.alerts"] },
-  { href: "/center/daily", label: "التقرير اليومي", perm: "center.development" },
+  { href: "/center/weekly", label: "التقرير الأسبوعي", perm: "center.development" },
   { href: "/center/monthly", label: "التقارير الشهرية", perm: "center.development" },
   { href: "/center/development/guide", label: "دليل المهارات", perm: "center.development.publish" },
   { href: "/center/staff", label: "الموظفات", perm: "center.staff.view" },

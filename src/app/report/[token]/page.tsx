@@ -1,8 +1,7 @@
 import { Logo } from "@/components/Logo";
-import { LEVELS, monthLabel, openDev, reportByToken } from "@/lib/center-development";
+import { LEVELS, monthLabel, openDev, reportByToken, weekLabel } from "@/lib/center-development";
 import { rateBlocked, rateLimit } from "@/lib/rate-limit";
 import { ipHash } from "@/lib/request";
-import { keyLabel } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "التقرير الشهري", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -27,7 +26,7 @@ export default async function MonthlyReport({ params }: { params: Promise<{ toke
   }
   const s = r.snapshot;
   const domains = [...new Set(s.skills.map((k) => k.domain))];
-  const notes = s.notes.slice(-12);
+  const notes = s.notes.slice(-6);
   return (
     <main className="min-h-dvh bg-wash/60 px-4 py-10">
       <article className="mx-auto max-w-2xl space-y-6">
@@ -75,9 +74,9 @@ export default async function MonthlyReport({ params }: { params: Promise<{ toke
 
         {notes.length > 0 && (
           <section className="panel p-6" aria-labelledby="nt">
-            <h2 id="nt" className="mb-3 text-xl">من دفتر اليوم</h2>
+            <h2 id="nt" className="mb-3 text-xl">من التقارير الأسبوعية</h2>
             <ul className="space-y-2 text-sm">
-              {notes.map((n) => <li key={n.day}><span className="text-muted">{keyLabel(n.day)}: </span>{openDev(n.note_enc)}</li>)}
+              {notes.map((n) => <li key={n.day} className="whitespace-pre-line"><span className="text-muted">{weekLabel(n.day)}: </span>{openDev(n.note_enc)}</li>)}
             </ul>
           </section>
         )}

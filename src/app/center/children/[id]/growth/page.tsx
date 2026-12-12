@@ -3,14 +3,14 @@ import { notFound } from "next/navigation";
 import { requireCenterPerm } from "@/lib/auth";
 import { readFlash } from "@/lib/flash";
 import { currentCenter, isUuid } from "@/lib/center";
-import { childSkills, dailyHistory, firstMonth, getMonthly, LEVELS, MEALS, monthLabel, monthOpenFor, monthSummary, MOODS, openDev, publishable, RESTS, validMonth } from "@/lib/center-development";
+import { childSkills, firstMonth, thisWeek, weekLabel, weeklyHistory, getMonthly, LEVELS, MEALS, monthLabel, monthOpenFor, monthSummary, MOODS, openDev, publishable, RESTS, validMonth } from "@/lib/center-development";
 import { canCenter } from "@/lib/permissions";
 import { keyLabel, riyadhDateKey } from "@/lib/time";
 import { assessAction, linkAction, monthlyAction, publishAction } from "../../../development/actions";
-import { DailyForm } from "../../../development/DailyForm";
+import { WeeklyForm } from "../../../development/WeeklyForm";
 
 const DONE: Record<string, string> = {
-  daily_saved: "حُفظ التقرير اليومي.", skill_saved: "حُفظ التقييم.", monthly_saved: "حُفظ تعليق الشهر (مسودة).",
+  weekly_saved: "حُفظ التقرير الأسبوعي.", skill_saved: "حُفظ التقييم.", monthly_saved: "حُفظ تعليق الشهر (مسودة).",
   monthly_ready: "أُرسل تقرير الشهر للإدارة لاعتماده.", published: "نُشر التقرير الشهري وأُرسل الرابط لولي الأمر بالبريد.",
   published_noemail: "نُشر التقرير الشهري. لا يوجد بريد لولي الأمر: اعرضي الرابط وأرسليه له بطريقة أخرى.",
   link_resent: "أُعيد إرسال الرابط لولي الأمر.", link_revoked: "أُلغي الرابط؛ لم يعد يفتح التقرير.",
@@ -31,8 +31,9 @@ export default async function Growth({ params, searchParams }: { params: Promise
   const today = riyadhDateKey(new Date());
   const thisMonth = today.slice(0, 7);
   const month = validMonth(child, sp.month) ? sp.month : thisMonth < firstMonth(child) ? firstMonth(child) : thisMonth;
-  const [history, monthly, summary] = await Promise.all([dailyHistory(user, center.id, id, 14), getMonthly(id, month), monthSummary(center.id, id, month)]);
-  const todays = history.find((h) => h.day === today) ?? null;
+  const [history, monthly, summary] = await Promise.all([weeklyHistory(user, center.id, id, 8), getMonthly(id, month), monthSummary(center.id, id, month)]);
+  const week = thisWeek();
+  const current = history.find((h) => h.week === week) ?? null;
   const back = `/center/children/${id}/growth`;
   const canPublish = canCenter(user, "center.development.publish");
   const active = !child.left_on;
@@ -46,9 +47,9 @@ export default async function Growth({ params, searchParams }: { params: Promise
       {sp.done === "err" && <p role="alert" className="alert alert-error mb-6">{flash.m || "تعذّر الحفظ."}</p>}
 
       {active && (
-        <section className="panel mb-8 p-5" aria-labelledby="today-h">
-          <h2 id="today-h" className="mb-3 text-xl">تقرير اليوم</h2>
-          <DailyForm childId={id} day={today} back={back} report={todays} />
+        <section className="panel mb-8 p-5" aria-labelledby="week-h">
+          <h2 id="week-h" className="mb-3 text-xl">تقرير هذا الأسبوع <span className="text-sm text-muted">({weekLabel(week)})</span></h2>
+          <WeeklyForm childId={id} week={week} back={back} report={current} />
         </section>
       )}
 
@@ -159,15 +160,15 @@ export default async function Growth({ params, searchParams }: { params: Promise
       </section>
 
       <section aria-labelledby="hist-h">
-        <h2 id="hist-h" className="mb-3 text-xl">آخر التقارير اليومية</h2>
+        <h2 id="hist-h" className="mb-3 text-xl">آخر التقارير الأسبوعية</h2>
         {history.length === 0 ? <p className="panel p-6 text-center text-muted">لا توجد تقارير بعد.</p> : (
           <ul className="space-y-2">
             {history.map((h) => (
-              <li key={h.day} className="panel p-4 text-sm">
-                <p className="font-medium">{keyLabel(h.day)}</p>
+              <li key={h.week} className="panel p-4 text-sm">
+                <p className="font-medium">{weekLabel(h.week)}</p>
                 <p className="text-muted">{[h.mood && MOODS[h.mood], h.meals && MEALS[h.meals], h.rest && RESTS[h.rest]].filter(Boolean).join(" · ")}</p>
-                {h.activities && <p className="mt-1">{h.activities}</p>}
-                {h.note_enc && <p className="mt-1">للأهل: {openDev(h.note_enc)}</p>}
+                {h.activities && <p className="mt-1 whitespace-pre-line">{h.activities}</p>}
+                {h.note_enc && <p className="mt-1 whitespace-pre-line">للأهل: {openDev(h.note_enc)}</p>}
               </li>
             ))}
           </ul>
