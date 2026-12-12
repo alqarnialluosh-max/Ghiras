@@ -232,3 +232,11 @@ Object.assign(TEMPLATES, {
   }),
 });
 Object.assign(TEMPLATE_LABELS, { center_prereg: "تسجيل مبدئي (للإدارة)" });
+Object.assign(TEMPLATES, {
+  center_monthly: (p: P) => layout({
+    title: `تقرير ${p.child} الشهري — ${p.month}`,
+    lines: [`أهلاً ${p.name}، صدر تقرير ${p.child} لشهر ${p.month} من ${p.center}: الحضور، والمهارات التي تقدّم فيها، وكلمة معلمته.`],
+    cta: { label: "عرض التقرير", href: p.link },
+  }),
+});
+Object.assign(TEMPLATE_LABELS, { center_monthly: "التقرير الشهري (للأهل)" });

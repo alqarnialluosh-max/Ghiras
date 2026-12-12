@@ -23,3 +23,9 @@ export async function pruneRateLimits() {
   const r = await pool.query(`DELETE FROM rate_limits WHERE reset_at < now() - interval '1 day'`);
   return r.rowCount ?? 0;
 }
+
+/** Whether a key is already over its limit, without counting this request (for limiting only failures). */
+export async function rateBlocked(key: string, limit: number): Promise<boolean> {
+  const row = await one<{ hits: number }>(`SELECT hits FROM rate_limits WHERE key = $1 AND reset_at > now()`, [key]);
+  return (row?.hits ?? 0) >= limit;
+}

@@ -57,6 +57,9 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
         </h1>
         <p className="mt-1 text-muted">{child.gender === "m" ? "ذكر" : "أنثى"} · {ageLabel(child.birth_date, today)} · {classesLabel(child)} · مسجّل منذ <span dir="ltr">{child.enrolled_on}</span></p>
         {priv?.left_reason && <p className="mt-1 text-sm">سبب الانسحاب: {priv.left_reason}</p>}
+        {canCenter(user, "center.development") && (
+          <Link href={`/center/children/${child.id}/growth`} className="btn btn-sky btn-sm mt-3">النمو والمهارات والتقارير</Link>
+        )}
       </div>
       {done && DONE[done] && <p role="status" className={`alert ${DONE[done][0]} mb-6`}>{DONE[done][1]}</p>}
 
