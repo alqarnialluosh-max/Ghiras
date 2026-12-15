@@ -24,6 +24,7 @@ const schema = z.object({
   district: optClean(60),
   notes: optLines(300),
   consent: z.literal("on", { message: "يلزم الموافقة على سياسة الخصوصية" }),
+  policies: z.literal("on", { message: "يلزم الاطلاع على سياسات التسجيل والموافقة عليها" }),
 });
 
 /** The public pre-registration form of the Taif centre. */

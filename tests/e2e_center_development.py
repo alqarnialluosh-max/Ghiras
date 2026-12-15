@@ -87,6 +87,7 @@ async def main():
         t = await (await b.new_context(viewport={"width": 1280, "height": 900})).new_page()
         await t.goto(f"{BASE}/login"); await t.fill("#f-email", f"d5t{R}@test.sa"); await t.fill("#f-password", tpw)
         await t.click("button[type=submit]"); await t.wait_for_url("**/center")
+        await t.get_by_role("button", name="النمو والتقارير").click()
         await expect(t.get_by_role("link", name="التقرير الأسبوعي")).to_be_visible()
         await expect(t.get_by_role("link", name="دليل المهارات")).to_have_count(0)
         await t.goto(f"{BASE}/center/daily"); await t.wait_for_url("**/center/weekly")          # old link → the weekly sheet

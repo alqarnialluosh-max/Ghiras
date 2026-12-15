@@ -51,7 +51,7 @@ async def main():
         await f.locator("#f-district").fill("الحوية"); await f.locator("#f-notes").fill("يحب الرسم")
         await f.get_by_role("button", name="سجّل اهتمامك").click()
         await expect(f.get_by_role("alert")).to_contain_text("راجع")                                            # consent missing
-        await f.locator("input[name=consent]").check(); await f.get_by_role("button", name="سجّل اهتمامك").click()
+        await f.locator("input[name=consent]").check(); await f.locator("input[name=policies]").check(); await f.get_by_role("button", name="سجّل اهتمامك").click()
         await expect(v.get_by_role("status")).to_contain_text(f"سُجّل طلب سلمان {R}")
         row = sql(f"SELECT id || '|' || phone_enc || '|' || COALESCE(notes_enc,'') || '|' || status FROM center_preregistrations WHERE child_name='سلمان {R}'").split("|")
         reg_id = row[0]
@@ -61,7 +61,7 @@ async def main():
         await f.locator("#f-guardian_name").fill(f"أبو سلمان {R}"); await f.locator("#f-phone").fill("0557771234")
         await f.locator("#f-child_name").fill(f"سلمان {R}"); await f.locator("#f-birth_date").fill("2021-06-01")
         await f.locator("input[name=gender][value=m]").check(); await f.locator("input[name=period][value=morning]").check()
-        await f.locator("input[name=consent]").check(); await f.get_by_role("button", name="سجّل اهتمامك").click()
+        await f.locator("input[name=consent]").check(); await f.locator("input[name=policies]").check(); await f.get_by_role("button", name="سجّل اهتمامك").click()
         await expect(v.get_by_role("status")).to_contain_text("مسجل لدينا مسبقاً")
         assert sql(f"SELECT count(*) FROM center_preregistrations WHERE child_name='سلمان {R}'") == "1"
         # too old / bot field
@@ -69,7 +69,7 @@ async def main():
         await f.locator("#f-guardian_name").fill("ولي"); await f.locator("#f-phone").fill("0557771235")
         await f.locator("#f-child_name").fill("كبير السن"); await f.locator("#f-birth_date").fill("2012-01-01")
         await f.locator("input[name=gender][value=m]").check(); await f.locator("input[name=period][value=evening]").check()
-        await f.locator("input[name=consent]").check(); await f.get_by_role("button", name="سجّل اهتمامك").click()
+        await f.locator("input[name=consent]").check(); await f.locator("input[name=policies]").check(); await f.get_by_role("button", name="سجّل اهتمامك").click()
         await expect(f.get_by_role("alert")).to_contain_text("ما دون العاشرة")
         if ENV.get("EMAIL_ADMIN_TO") or ENV.get("OWNER_EMAIL"):
             assert sql(f"SELECT count(*) FROM email_outbox WHERE dedupe_key='center_prereg:{reg_id}'") == "1"

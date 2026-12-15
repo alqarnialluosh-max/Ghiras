@@ -195,7 +195,7 @@ export default async function Home() {
           <article className="rounded-[22px] bg-lav-700 p-7 text-white md:p-9">
             <p className="inline-block rounded-full bg-white/15 px-3 py-1 text-sm">قريباً · الافتتاح بعد عيد الفطر</p>
             <h3 className="mt-4 text-2xl text-white md:text-3xl">حضورياً في مركز غِراس — الطائف</h3>
-            <p className="mt-3 text-lav-100">رعاية وأنشطة تنموية صباحاً، وأنشطة مهارات مساءً، للأطفال حتى العاشرة. سوار ذكي لكل طفل، وتقارير يومية تتابعونها من المنصة.</p>
+            <p className="mt-3 text-lav-100">رعاية وأنشطة تنموية صباحاً، وأنشطة مهارات مساءً، للأطفال حتى العاشرة. سوار ذكي لكل طفل، وتقارير منتظمة تصلكم من المنصة.</p>
             <Link href="/taif" className="btn mt-7 bg-white text-lav-700 hover:bg-lav-100">تعرّف على المركز وسجّل مبدئياً</Link>
           </article>
           <article className="rounded-[22px] border-[1.5px] border-line bg-white p-7 md:p-9">

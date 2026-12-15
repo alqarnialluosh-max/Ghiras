@@ -1,7 +1,7 @@
 import "server-only";
 import { can, canCenter, isCenterRole, type CenterPermission, type Permission, type StaffRole } from "./permissions";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { hash, verify } from "@node-rs/argon2";
 import { one, q } from "./db";
@@ -126,7 +126,15 @@ export async function requirePerm(...any: Permission[]): Promise<SessionUser> {
  * Centre guard: the owner, or an active centre employee holding at least one of these permissions.
  * With no permission listed it only checks that the person works at the centre (own attendance, own requests).
  */
-export async function requireCenterPerm(...any: CenterPermission[]): Promise<SessionUser> {
+export async function requireCenterPerm(...any: CenterPermission[]): Promise<SessionUser> { return centerAuth(true, any); }
+/** For the few actions that stay open while she still owes a policy acknowledgement: check-in, leave, the kiosk code, acknowledging. */
+export async function requireCenterPermOpen(...any: CenterPermission[]): Promise<SessionUser> { return centerAuth(false, any); }
+
+/** Set by an open action for the rest of its request, so the page it re-renders afterwards isn't then blocked. */
+const openRequest = cache(() => ({ open: false }));
+
+async function centerAuth(gated: boolean, any: CenterPermission[]): Promise<SessionUser> {
+  if (!gated) openRequest().open = true;
   const user = await requireRole("admin", "staff");
   if (user.role !== "admin" && !isCenterRole(user.staff_role)) redirect("/admin");
   if (user.role !== "admin") {
@@ -137,6 +145,17 @@ export async function requireCenterPerm(...any: CenterPermission[]): Promise<Ses
                                WHERE cs.user_id = $1 AND cs.ended_on IS NULL AND c.archived_at IS NULL`, [user.id, user.session_id]);
     // Ended employment, archived centre or a device no longer approved: this session is finished (a DB write is allowed here; cookies are not).
     if (!active) { await q(`UPDATE auth_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [user.session_id]); redirect("/login"); }
+    // GH-INT-QMS-002: past the deadline for a required acknowledgement, only her policies and check-in stay open.
+    // Server actions can be posted to any URL, so an action is open only if it says so (requireCenterPermOpen).
+    // Any POST counts as an action (a form posted without JavaScript carries no next-action header).
+    const h = await headers();
+    const isAction = h.has("next-action") || h.get("x-method") === "POST";
+    const path = h.get("x-path") ?? "";
+    const openPage = /^\/center\/(policies|me|kiosk|record)(\/|$)/.test(path) || /^\/center\/accountability\/[0-9a-f-]{36}$/.test(path);
+    if (gated && !openRequest().open && (isAction || !openPage)) {
+      const { ackGated } = await import("./center-policies");
+      if (await ackGated(user)) redirect("/center/policies?gate=1");
+    }
   }
   if (any.length && !canCenter(user, ...any)) redirect("/center?denied=1");
   return user;

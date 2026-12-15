@@ -2,7 +2,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requireCenterPerm } from "@/lib/auth";
+import { requireCenterPermOpen } from "@/lib/auth";
 import { CenterError, currentCenter } from "@/lib/center";
 import { cancelLeave, kioskCode, punch, requestLeave } from "@/lib/center-staff-time";
 import { cleanText, realDate } from "@/lib/center-validation";
@@ -13,7 +13,7 @@ export type PunchReply = { ok: true; kind: "in" | "out"; at: string; late_min: n
 
 /** The check-in / check-out button. The position is checked again here; the server's clock is what's recorded. */
 export async function punchAction(pos: { lat: number; lng: number; accuracy: number }, intent: "in" | "out", code: string): Promise<PunchReply> {
-  const user = await requireCenterPerm();
+  const user = await requireCenterPermOpen();
   if (user.role === "admin") return { ok: false, error: "التحضير للموظفات." };
   const p = z.object({ lat: z.number().finite(), lng: z.number().finite(), accuracy: z.number().finite().nonnegative() }).safeParse(pos);
   if (!p.success) return { ok: false, error: "تعذّر قراءة موقعك. فعّلي الموقع وحاولي مرة أخرى.", code: "bad_position" };
@@ -31,7 +31,7 @@ export async function punchAction(pos: { lat: number; lng: number; accuracy: num
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "اختاري الوقت");
 
 export async function leaveAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  const user = await requireCenterPerm();
+  const user = await requireCenterPermOpen();
   const kind = String(fd.get("kind") ?? "");
   const isPermission = kind === "permission";
   const parsed = z.object({
@@ -61,7 +61,7 @@ export async function leaveAction(_: ActionState, fd: FormData): Promise<ActionS
 }
 
 export async function cancelLeaveAction(fd: FormData) {
-  const user = await requireCenterPerm();
+  const user = await requireCenterPermOpen();
   let done = "leave_cancelled";
   try { await cancelLeave(user, String(fd.get("id") ?? "")); } catch (e) { if (!(e instanceof CenterError)) throw e; done = "leave_stale"; }
   revalidatePath("/center/me");
@@ -70,7 +70,7 @@ export async function cancelLeaveAction(fd: FormData) {
 
 /** The reception screen's current code (refreshed by the screen every few seconds). */
 export async function kioskCodeAction(): Promise<{ code: string; expiresIn: number } | null> {
-  const user = await requireCenterPerm("center.attendance.children", "center.attendance.staff");
+  const user = await requireCenterPermOpen("center.attendance.children", "center.attendance.staff");
   const center = await currentCenter(user);
   return center ? kioskCode(center.id) : null;
 }

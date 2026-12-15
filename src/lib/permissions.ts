@@ -66,6 +66,7 @@ export const CENTER_PERMISSIONS = {
   "center.attendance.staff": "متابعة حضور الموظفات",
   "center.development": "التقارير اليومية وتقييم مهارات الأطفال",
   "center.development.publish": "اعتماد التقارير الشهرية وإرسالها للأهل، ودليل المهارات",
+  "center.accountability": "رصد المخالفات والقرار فيها، واقتراح نقاط التقدير واعتمادها (لمن تشرف عليهن)",
   "center.leave.decide": "اعتماد الإجازات والاستئذان",
   "center.finance.view": "عرض الفواتير والمالية",
   "center.finance.manage": "إصدار الفواتير والسندات والمصروفات والرواتب",
@@ -82,7 +83,7 @@ export const CENTER_ROLES = {
     hint: "الأطفال والفصول والحضور واعتماد الإجازات، وتعرض المالية دون تعديل",
     perms: ["center.view", "center.classes", "center.staff.view", "center.children.all", "center.children.manage", "center.health.view",
       "center.health.alerts", "center.attendance.children", "center.attendance.staff", "center.leave.decide",
-      "center.development", "center.development.publish", "center.finance.view", "center.reports"],
+      "center.development", "center.development.publish", "center.finance.view", "center.reports", "center.accountability"],
   },
   center_teacher: {
     label: "معلمة",

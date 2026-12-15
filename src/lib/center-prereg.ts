@@ -1,4 +1,5 @@
 import "server-only";
+import { recordGuardianAcks } from "./center-policies";
 import { audit } from "./audit";
 import type { SessionUser } from "./auth";
 import { CenterError, isUuid } from "./center";
@@ -35,6 +36,9 @@ export async function submitPrereg(d: PreregInput, ipHash: string | null) {
       [d.guardian_name, encrypt(normalizeSaudiPhone(d.phone)), ph, d.email, d.child_name, d.birth_date, d.gender, d.period, d.district,
        d.notes ? encrypt(d.notes) : null, ipHash]);
     await c.query(`INSERT INTO center_prereg_events (prereg_id, status) VALUES ($1, 'new')`, [rows[0].id]);
+    // the guardian accepted the centre's published registration policies on the form: recorded per policy version (GH-INT-QMS-002)
+    const ctr = await c.query<{ id: string }>(`SELECT id FROM centers WHERE archived_at IS NULL ORDER BY created_at LIMIT 1`);
+    if (ctr.rows[0]) await recordGuardianAcks(c, ctr.rows[0].id, { preregId: rows[0].id, name: d.guardian_name, method: "online", ip: ipHash ?? undefined });
     // the owner is told, but at most 10 emails an hour (a flood can't fill the inbox; the list always has everything)
     const recent = await c.query<{ n: number }>(`SELECT count(*)::int AS n FROM center_preregistrations WHERE created_at > now() - interval '1 hour'`);
     if (recent.rows[0].n <= 10)

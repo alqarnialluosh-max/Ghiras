@@ -3,21 +3,18 @@ import { roleLabel } from "@/lib/permissions";
 import { logoutAction } from "@/app/(auth)/actions";
 import type { SessionUser } from "@/lib/auth";
 import { Logo } from "./Logo";
-import { NavLinks } from "./NavLinks";
+import { SideNav, type NavItem } from "./SideNav";
 
 
 
 export function DashShell({ user, nav, children }: {
-  user: SessionUser; nav: { href: string; label: string }[]; children: React.ReactNode;
+  user: SessionUser; nav: NavItem[]; children: React.ReactNode;
 }) {
   return (
     <div className="min-h-dvh bg-wash/60">
       <header className="sticky top-0 z-30 border-b border-line bg-white print:hidden">
-        <div className="wrap flex h-16 items-center justify-between gap-4">
-          <div className="flex items-center gap-8">
-            <Logo href="/" />
-            {nav.length <= 6 && <NavLinks items={nav} className="hidden md:flex" />}
-          </div>
+        <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6">
+          <Logo href="/" />
           <div className="flex items-center gap-3">
             <div className="hidden text-left leading-tight sm:block">
               <p className="text-[.92rem] font-medium">{user.full_name}</p>
@@ -29,14 +26,16 @@ export function DashShell({ user, nav, children }: {
             </form>
           </div>
         </div>
-        <div className={`wrap overflow-x-auto pb-2 ${nav.length <= 6 ? "md:hidden" : "border-t border-line pt-2"}`}>
-          <NavLinks items={nav} className="flex" />
-        </div>
       </header>
-      <main id="main" className="wrap py-8 md:py-10 [&_h2]:font-sans [&_h2]:font-semibold">{children}</main>
-      <footer className="wrap pb-8 text-center text-sm text-muted print:hidden">
-        <Link href="/privacy" className="hover:underline">سياسة الخصوصية</Link>
-      </footer>
+      <div className="md:flex">
+        <SideNav items={nav} />
+        <div className="min-w-0 flex-1">
+          <main id="main" className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 md:px-8 md:py-10 [&_h2]:font-sans [&_h2]:font-semibold">{children}</main>
+          <footer className="pb-8 text-center text-sm text-muted print:hidden">
+            <Link href="/privacy" className="hover:underline">سياسة الخصوصية</Link>
+          </footer>
+        </div>
+      </div>
     </div>
   );
 }

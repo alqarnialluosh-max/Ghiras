@@ -40,6 +40,8 @@ export function middleware(req: NextRequest) {
 
   const reqHeaders = new Headers(req.headers);
   reqHeaders.set("x-nonce", nonce);
+  reqHeaders.set("x-path", pathname);
+  reqHeaders.set("x-method", req.method);           // lets server pages know where they are (the policy acknowledgement gate)
   reqHeaders.set("Content-Security-Policy", csp);
 
   const res = NextResponse.next({ request: { headers: reqHeaders } });

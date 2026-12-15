@@ -59,8 +59,13 @@ export function PreregForm() {
         {err("notes")}
       </div>
       <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="policies" className="mt-1 accent-lav-700" defaultChecked={v("policies") === "on"} required />
+        <span>اطّلعت على <Link href="/policies" className="underline" target="_blank">سياسات المركز للتسجيل وأولياء الأمور</Link> وأوافق عليها.</span>
+      </label>
+      {err("policies")}
+      <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="consent" className="mt-1 accent-lav-700" defaultChecked={v("consent") === "on"} required />
-        <span>أوافق على <Link href="/privacy" className="underline">سياسة الخصوصية</Link> وعلى التواصل معي بخصوص التسجيل.</span>
+        <span>أوافق على <Link href="/privacy" className="underline">سياسة الخصوصية</Link> والتواصل معي بخصوص التسجيل.</span>
       </label>
       {err("consent")}
       <SubmitButton pending="جارٍ الإرسال…" className="btn btn-primary w-full sm:w-auto">سجّل اهتمامك</SubmitButton>

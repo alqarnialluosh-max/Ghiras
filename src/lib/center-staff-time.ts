@@ -25,7 +25,8 @@ function assertOversees(actor: SessionUser, t: Target, what: string) {
   if (t.staff_role === "center_manager") throw new CenterError(`${what} للمديرة يتولاها المالك.`, "owner_only");
   const theirs = isCenterRole(t.staff_role) ? centerPermissionsOf({ role: "staff", staff_role: t.staff_role, permissions: t.permissions }) : [];
   const mine = centerPermissionsOf(actor) as string[];
-  if (!theirs.every((p) => mine.includes(p))) throw new CenterError(`صلاحيات هذه الموظفة أوسع من صلاحياتك؛ ${what} للمالك.`, "owner_only");
+  // strictly wider: two people with the same permissions don't oversee each other
+  if (!theirs.every((p) => mine.includes(p)) || mine.length <= theirs.length) throw new CenterError(`صلاحيات هذه الموظفة ليست أضيق من صلاحياتك؛ ${what} للمالك.`, "owner_only");
 }
 
 /** Arabic counting: 1 دقيقة · 2 دقيقتان · 3–10 دقائق · 11+ دقيقة (same for days). */
